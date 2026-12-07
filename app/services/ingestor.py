@@ -91,61 +91,79 @@ LISTING_URL_REGEX = re.compile(
 
 MAX_DETAIL_FETCHES_PER_SOURCE = 4
 
-# Curated South Bay sources matching Kyle, Cindy & Toto's search criteria
+# Curated South Bay sources (Houses, Townhomes, Condos & Apartments)
 DEFAULT_SOUTH_BAY_SOURCES: list[dict[str, str]] = [
     {
-        "name": "Craigslist South Bay — San Jose / North SJ (2+bd, Dogs OK, <=$4800)",
+        "name": "Craigslist Houses/TH — San Jose / North SJ (2+bd, Dogs OK, <=$4800)",
+        "source_type": "search_url",
+        "target": "https://sfbay.craigslist.org/search/sby/apa?min_bedrooms=2&max_price=4800&pets_dog=1&housing_type=6&housing_type=9&housing_type=2&housing_type=3&query=san+jose",
+        "platform": "Craigslist",
+    },
+    {
+        "name": "Craigslist Houses/TH — Santa Clara / Sunnyvale (2+bd, Dogs OK)",
+        "source_type": "search_url",
+        "target": "https://sfbay.craigslist.org/search/sby/apa?min_bedrooms=2&max_price=4800&pets_dog=1&housing_type=6&housing_type=9&housing_type=2&housing_type=3&query=sunnyvale",
+        "platform": "Craigslist",
+    },
+    {
+        "name": "Craigslist South Bay — San Jose / North SJ (All 2+bd, Dogs OK)",
         "source_type": "search_url",
         "target": "https://sfbay.craigslist.org/search/sby/apa?min_bedrooms=2&max_price=4800&pets_dog=1&query=san+jose",
         "platform": "Craigslist",
     },
     {
-        "name": "Craigslist South Bay — Santa Clara / Sunnyvale / Milpitas (2+bd, Dogs OK)",
+        "name": "Redfin Houses/TH/Condos — San Jose (2+bd/2+ba, Dogs OK, <=$4800)",
         "source_type": "search_url",
-        "target": "https://sfbay.craigslist.org/search/sby/apa?min_bedrooms=2&max_price=4800&pets_dog=1&query=santa+clara",
-        "platform": "Craigslist",
+        "target": "https://www.redfin.com/city/17420/CA/San-Jose/apartments-for-rent/filter/property-type=house+townhouse+condo,max-price=4.8k,min-beds=2,min-baths=2,dogs-allowed",
+        "platform": "Redfin",
     },
     {
-        "name": "Zumper — San Jose (2+bd, Pet Friendly, <=$4800)",
+        "name": "Redfin Houses/TH/Condos — Sunnyvale (2+bd/2+ba, Dogs OK, <=$4800)",
+        "source_type": "search_url",
+        "target": "https://www.redfin.com/city/19457/CA/Sunnyvale/apartments-for-rent/filter/property-type=house+townhouse+condo,max-price=4.8k,min-beds=2,min-baths=2,dogs-allowed",
+        "platform": "Redfin",
+    },
+    {
+        "name": "Redfin Houses/TH/Condos — Santa Clara (2+bd/2+ba, Dogs OK, <=$4800)",
+        "source_type": "search_url",
+        "target": "https://www.redfin.com/city/17675/CA/Santa-Clara/apartments-for-rent/filter/property-type=house+townhouse+condo,max-price=4.8k,min-beds=2,min-baths=2,dogs-allowed",
+        "platform": "Redfin",
+    },
+    {
+        "name": "Zumper Houses/TH — San Jose (2+bd, Pet Friendly, <=$4800)",
+        "source_type": "search_url",
+        "target": "https://www.zumper.com/houses-for-rent/san-jose-ca/2-beds/under-4800/pet-friendly",
+        "platform": "Zumper",
+    },
+    {
+        "name": "Zumper Houses/TH — Sunnyvale (2+bd, Pet Friendly, <=$4800)",
+        "source_type": "search_url",
+        "target": "https://www.zumper.com/houses-for-rent/sunnyvale-ca/2-beds/under-4800/pet-friendly",
+        "platform": "Zumper",
+    },
+    {
+        "name": "Rent.com Houses — San Jose (2+bd/2+ba, Pet Friendly, <=$4800)",
+        "source_type": "search_url",
+        "target": "https://www.rent.com/california/san-jose-houses/2-bedroom_2-bathroom_max-price-4800_pet-friendly",
+        "platform": "Rent.com",
+    },
+    {
+        "name": "Rent.com Houses — Sunnyvale (2+bd/2+ba, Pet Friendly, <=$4800)",
+        "source_type": "search_url",
+        "target": "https://www.rent.com/california/sunnyvale-houses/2-bedroom_2-bathroom_max-price-4800_pet-friendly",
+        "platform": "Rent.com",
+    },
+    {
+        "name": "Zumper Apts — San Jose (2+bd, Pet Friendly, <=$4800)",
         "source_type": "search_url",
         "target": "https://www.zumper.com/apartments-for-rent/san-jose-ca/2-beds/under-4800/pet-friendly",
         "platform": "Zumper",
     },
     {
-        "name": "Zumper — Santa Clara (2+bd, Pet Friendly, <=$4800)",
-        "source_type": "search_url",
-        "target": "https://www.zumper.com/apartments-for-rent/santa-clara-ca/2-beds/under-4800/pet-friendly",
-        "platform": "Zumper",
-    },
-    {
-        "name": "Redfin — San Jose Rentals (2+bd/2+ba, Dogs OK, <=$4800)",
+        "name": "Redfin Apts — San Jose (2+bd/2+ba, Dogs OK, <=$4800)",
         "source_type": "search_url",
         "target": "https://www.redfin.com/city/17420/CA/San-Jose/apartments-for-rent/filter/max-price=4.8k,min-beds=2,min-baths=2,dogs-allowed",
         "platform": "Redfin",
-    },
-    {
-        "name": "Redfin — Santa Clara Rentals (2+bd/2+ba, Dogs OK, <=$4800)",
-        "source_type": "search_url",
-        "target": "https://www.redfin.com/city/17675/CA/Santa-Clara/apartments-for-rent/filter/max-price=4.8k,min-beds=2,min-baths=2,dogs-allowed",
-        "platform": "Redfin",
-    },
-    {
-        "name": "Rent.com — San Jose (2+bd/2+ba, Dogs OK, <=$4800)",
-        "source_type": "search_url",
-        "target": "https://www.rent.com/california/san-jose-apartments/2-bedroom_2-bathroom_max-price-4800_pet-friendly-dogs",
-        "platform": "Rent.com",
-    },
-    {
-        "name": "Rent.com — Santa Clara (2+bd/2+ba, Dogs OK, <=$4800)",
-        "source_type": "search_url",
-        "target": "https://www.rent.com/california/santa-clara-apartments/2-bedroom_2-bathroom_max-price-4800_pet-friendly",
-        "platform": "Rent.com",
-    },
-    {
-        "name": "PadMapper — San Jose / South Bay (2+bd, Dog Friendly, <=$4800)",
-        "source_type": "search_url",
-        "target": "https://www.padmapper.com/apartments/san-jose-ca/2-beds/dog-friendly/under-4800",
-        "platform": "PadMapper",
     },
     {
         "name": "Gmail Alerts — Zillow / Apartments.com / HotPads / Trulia / Realtor / FB",
@@ -620,21 +638,30 @@ def _extract_candidates_from_html(
         if candidates:
             return candidates
 
-    # 2. Zumper property building/listing links
+    # 2. Zumper property building/house links (both /address/ for houses/TH and /apartment-buildings/)
     if "zumper.com" in host:
         for anchor in soup.find_all("a", href=True):
             href = anchor["href"]
-            if "/apartment-buildings/" in href or re.search(r"/apartments-for-rent/[^/]+/\d+", href):
+            if (
+                "/address/" in href
+                or "/apartment-buildings/" in href
+                or re.search(r"/(?:apartments|houses)-for-rent/[^/]+/\d+", href)
+            ):
                 full_url = urljoin(base_url, href)
                 if full_url in seen_urls:
                     continue
                 seen_urls.add(full_url)
-                card_text = anchor.parent.get_text(" ", strip=True) if anchor.parent else anchor.get_text(" ", strip=True)
+                card_text = (
+                    anchor.parent.get_text(" ", strip=True)
+                    if anchor.parent
+                    else anchor.get_text(" ", strip=True)
+                )
+                kind_hint = "Single-family house / townhome" if "/houses-for-rent/" in base_url or "/address/" in href else "Apartment"
                 candidates.append(
                     RawListingInput(
                         source_url=full_url,
                         source_platform="Zumper",
-                        raw_text=f"{card_text[:2000]}\nPet friendly search match. URL: {full_url}",
+                        raw_text=f"{card_text[:2000]}\nProperty Type Hint: {kind_hint}. Pet friendly search match. URL: {full_url}",
                         ingest_channel="saved_search",
                     )
                 )
@@ -728,7 +755,11 @@ async def _enrich_candidates_with_detail_pages(
             and "#" not in cand.source_url
             and any(
                 domain in cand.source_url.lower()
-                for domain in ("craigslist.org/", "zumper.com/apartment-buildings/")
+                for domain in (
+                    "craigslist.org/",
+                    "zumper.com/apartment-buildings/",
+                    "zumper.com/address/",
+                )
             )
         )
 
