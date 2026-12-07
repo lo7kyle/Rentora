@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Rentora local database & Google credentials
+data/
+*.db
+*.sqlite
+*.sqlite3
+service_account.json
+credentials*.json
+token*.json
+gmail_token*.json
+

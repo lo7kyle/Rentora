@@ -1,0 +1,51 @@
+"""SQLAlchemy engine and session factory for local SQLite / DuckDB-compatible storage."""
+
+from pathlib import Path
+from typing import Generator
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from app.config import get_settings
+
+
+class Base(DeclarativeBase):
+    """Declarative base class for all Rentora ORM tables."""
+
+
+def _ensure_sqlite_parent_dir(database_url: str) -> None:
+    """Create parent directory for file-backed SQLite databases if missing."""
+    if database_url.startswith("sqlite:///") and not database_url.endswith(":memory:"):
+        raw_path = database_url.removeprefix("sqlite:///")
+        db_path = Path(raw_path)
+        if db_path.parent and not db_path.parent.exists():
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def create_engine_and_sessionmaker(database_url: str):
+    """Build SQLAlchemy engine and session factory for the supplied URL."""
+    _ensure_sqlite_parent_dir(database_url)
+    connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+    engine = create_engine(database_url, connect_args=connect_args, future=True)
+    factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    return engine, factory
+
+
+settings = get_settings()
+engine, SessionLocal = create_engine_and_sessionmaker(settings.database_url)
+
+
+def init_db(target_engine=None) -> None:
+    """Create all database tables if they do not yet exist."""
+    from app.db import models  # noqa: F401  # Ensure ORM models register on Base.metadata
+
+    Base.metadata.create_all(bind=target_engine or engine)
+
+
+def get_db() -> Generator[Session, None, None]:
+    """FastAPI dependency yielding a scoped database session."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
