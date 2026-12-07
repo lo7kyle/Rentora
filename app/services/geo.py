@@ -49,6 +49,185 @@ WALKABLE_POSITIVE_TERMS = (
 )
 
 
+# Known South Bay fallback coordinates so city/ZIP lookups work instantly even offline
+_SOUTH_BAY_COORDS: Dict[str, Tuple[float, float, str, str]] = {
+    "san jose": (37.3382, -121.8863, "San Jose", "CA"),
+    "north san jose": (37.3861, -121.9235, "San Jose", "CA"),
+    "santa clara": (37.3541, -121.9552, "Santa Clara", "CA"),
+    "sunnyvale": (37.3688, -122.0363, "Sunnyvale", "CA"),
+    "milpitas": (37.4323, -121.8996, "Milpitas", "CA"),
+    "mountain view": (37.3861, -122.0839, "Mountain View", "CA"),
+    "campbell": (37.2872, -121.9500, "Campbell", "CA"),
+    "cupertino": (37.3230, -122.0322, "Cupertino", "CA"),
+    "los gatos": (37.2358, -121.9624, "Los Gatos", "CA"),
+    "saratoga": (37.2638, -122.0230, "Saratoga", "CA"),
+    "palo alto": (37.4419, -122.1430, "Palo Alto", "CA"),
+    "fremont": (37.5485, -121.9886, "Fremont", "CA"),
+    "95134": (37.4050, -121.9460, "San Jose", "CA"),
+    "95131": (37.3861, -121.8995, "San Jose", "CA"),
+    "95132": (37.4055, -121.8630, "San Jose", "CA"),
+    "95050": (37.3510, -121.9550, "Santa Clara", "CA"),
+    "95051": (37.3490, -121.9820, "Santa Clara", "CA"),
+    "95054": (37.3920, -121.9620, "Santa Clara", "CA"),
+}
+
+
+def fallback_city_coords(city: Optional[str], zip_code: Optional[str] = None) -> Optional[Tuple[float, float]]:
+    """Return approximate `(lat, lon)` for a South Bay city or ZIP when exact geocode is absent."""
+    if zip_code and zip_code.strip() in _SOUTH_BAY_COORDS:
+        lat, lon, _, _ = _SOUTH_BAY_COORDS[zip_code.strip()]
+        return lat, lon
+    if city:
+        key = city.strip().lower().split(",")[0].strip()
+        if key in _SOUTH_BAY_COORDS:
+            lat, lon, _, _ = _SOUTH_BAY_COORDS[key]
+            return lat, lon
+    return None
+
+
+async def geocode_location(
+    query: str,
+    settings: Optional[Settings] = None,
+) -> dict:
+    """Resolve a user-entered city, neighborhood, or ZIP into `{lat, lon, city, state, zip_code, label}`."""
+    cfg = settings or get_settings()
+    cleaned = (query or "").strip()
+    key = cleaned.lower().split(",")[0].strip()
+
+    if key in _SOUTH_BAY_COORDS:
+        lat, lon, city, state = _SOUTH_BAY_COORDS[key]
+        zip_code = key if re.fullmatch(r"\d{5}", key) else None
+        return {
+            "lat": lat,
+            "lon": lon,
+            "city": city,
+            "state": state,
+            "zip_code": zip_code,
+            "label": cleaned or f"{city}, {state}",
+        }
+
+    if cfg.enable_geo_lookup and cleaned:
+        headers = {"User-Agent": "Rentora-SouthBay-RentalPipeline/1.0 (local-research-app)"}
+        try:
+            async with httpx.AsyncClient(
+                timeout=cfg.geo_timeout_seconds,
+                headers=headers,
+                verify=build_ssl_context(),
+            ) as client:
+                resp = await client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "q": cleaned if "us" in cleaned.lower() else f"{cleaned}, USA",
+                        "format": "json",
+                        "addressdetails": 1,
+                        "limit": 1,
+                        "countrycodes": "us",
+                    },
+                )
+                resp.raise_for_status()
+                items = resp.json()
+                if items:
+                    first = items[0]
+                    addr = first.get("address") or {}
+                    city = (
+                        addr.get("city")
+                        or addr.get("town")
+                        or addr.get("village")
+                        or addr.get("suburb")
+                        or cleaned.split(",")[0].strip()
+                    )
+                    state = addr.get("state") or "CA"
+                    if len(state) > 2 and state.lower() == "california":
+                        state = "CA"
+                    zip_code = addr.get("postcode")
+                    if zip_code:
+                        zip_code = zip_code.split("-")[0][:5]
+                    return {
+                        "lat": float(first["lat"]),
+                        "lon": float(first["lon"]),
+                        "city": city,
+                        "state": state[:2].upper() if len(state) == 2 else "CA",
+                        "zip_code": zip_code,
+                        "label": f"{city}, {state[:2].upper() if len(state) == 2 else 'CA'}",
+                    }
+        except Exception as exc:
+            logger.info("Nominatim geocode_location fallback for %r: %s", cleaned, exc)
+
+    return {
+        "lat": cfg.micron_lat,
+        "lon": cfg.micron_lon,
+        "city": cleaned.split(",")[0].strip() or "San Jose",
+        "state": "CA",
+        "zip_code": cleaned if re.fullmatch(r"\d{5}", cleaned) else None,
+        "label": cleaned or "San Jose, CA",
+    }
+
+
+async def reverse_geocode_coords(
+    lat: float,
+    lon: float,
+    settings: Optional[Settings] = None,
+) -> dict:
+    """Resolve map coordinates `(lat, lon)` into `{lat, lon, city, state, zip_code, label}`."""
+    cfg = settings or get_settings()
+    if cfg.enable_geo_lookup:
+        headers = {"User-Agent": "Rentora-SouthBay-RentalPipeline/1.0 (local-research-app)"}
+        try:
+            async with httpx.AsyncClient(
+                timeout=cfg.geo_timeout_seconds,
+                headers=headers,
+                verify=build_ssl_context(),
+            ) as client:
+                resp = await client.get(
+                    "https://nominatim.openstreetmap.org/reverse",
+                    params={"lat": lat, "lon": lon, "format": "json", "addressdetails": 1},
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                addr = data.get("address") or {}
+                city = (
+                    addr.get("city")
+                    or addr.get("town")
+                    or addr.get("village")
+                    or addr.get("suburb")
+                    or "San Jose"
+                )
+                state = addr.get("state") or "CA"
+                if state.lower() == "california":
+                    state = "CA"
+                zip_code = addr.get("postcode")
+                if zip_code:
+                    zip_code = zip_code.split("-")[0][:5]
+                st_code = state[:2].upper() if len(state) == 2 else "CA"
+                return {
+                    "lat": lat,
+                    "lon": lon,
+                    "city": city,
+                    "state": st_code,
+                    "zip_code": zip_code,
+                    "label": f"{city}, {st_code}",
+                }
+        except Exception as exc:
+            logger.info("Reverse geocode fallback for (%s, %s): %s", lat, lon, exc)
+
+    # Nearest known South Bay city fallback
+    nearest_city = "San Jose"
+    best_dist = 1e9
+    for _, (clat, clon, cname, _) in _SOUTH_BAY_COORDS.items():
+        d = haversine_miles(lat, lon, clat, clon)
+        if d < best_dist:
+            best_dist = d
+            nearest_city = cname
+    return {
+        "lat": lat,
+        "lon": lon,
+        "city": nearest_city,
+        "state": "CA",
+        "zip_code": None,
+        "label": f"{nearest_city}, CA",
+    }
+
+
 def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Calculate great-circle distance between two coordinates in statute miles."""
     earth_radius_miles = 3958.7613

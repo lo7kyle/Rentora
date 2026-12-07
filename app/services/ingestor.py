@@ -34,10 +34,12 @@ from app.config import Settings, get_settings
 from app.db.models import BronzePayload, NotificationLog, SavedSearchSource, SilverListing
 from app.schemas import (
     ApplicationStatus,
+    HomeType,
     IngestResponse,
     ListingRecord,
     ParsedRentalListing,
     RawListingInput,
+    RefreshPullRequest,
     RefreshPullResponse,
     RefreshSourceSummary,
     ScoreResult,
@@ -48,9 +50,22 @@ from app.services.deduplicator import (
     find_duplicate_listing,
     normalize_address,
 )
-from app.services.geo import assess_walkability_and_location
-from app.services.notifications import evaluate_listing_notifications
+from app.services.geo import (
+    assess_walkability_and_location,
+    fallback_city_coords,
+    geocode_location,
+    reverse_geocode_coords,
+)
+from app.services.notifications import (
+    evaluate_listing_notifications,
+    send_consolidated_refresh_email,
+)
 from app.services.parser import parse_listing
+from app.services.preferences import (
+    apply_preferences_to_settings,
+    build_dynamic_location_sources,
+    get_or_create_preferences,
+)
 from app.services.scorer import ScoredRentalListing
 from app.services.sheets_sync import sync_listings_to_sheet
 from app.services.ssl_utils import build_ssl_context
@@ -182,6 +197,7 @@ def silver_model_to_record(row: SilverListing) -> ListingRecord:
         deal_reasoning=row.deal_reasoning,
         bedrooms=row.bedrooms,
         bathrooms=row.bathrooms,
+        home_type=HomeType(row.home_type) if row.home_type in {h.value for h in HomeType} else HomeType.OTHER,
         square_feet=row.square_feet,
         dogs_allowed=row.dogs_allowed,
         dog_restrictions=row.dog_restrictions,
@@ -255,6 +271,10 @@ async def ingest_raw_listing(
         raw_text=raw_input.raw_text,
         settings=cfg,
     )
+    if walkability.latitude is None or walkability.longitude is None:
+        fallback_ll = fallback_city_coords(parsed.city, parsed.zip_code)
+        if fallback_ll is not None:
+            walkability.latitude, walkability.longitude = fallback_ll
     scored = ScoredRentalListing(
         parsed,
         raw_text=raw_input.raw_text,
@@ -324,6 +344,8 @@ async def ingest_raw_listing(
             existing.effective_price_monthly or parsed.effective_price_monthly
         )
         existing.deal_reasoning = existing.deal_reasoning or parsed.deal_reasoning
+        if existing.home_type == HomeType.OTHER.value and parsed.home_type != HomeType.OTHER:
+            existing.home_type = parsed.home_type.value
 
         # Re-evaluate score after merge
         merged_parsed = ParsedRentalListing(
@@ -338,6 +360,7 @@ async def ingest_raw_listing(
             deal_reasoning=existing.deal_reasoning,
             bedrooms=existing.bedrooms,
             bathrooms=existing.bathrooms,
+            home_type=existing.home_type,
             square_feet=existing.square_feet,
             dogs_allowed=existing.dogs_allowed or parsed.dogs_allowed,
             dog_restrictions=existing.dog_restrictions,
@@ -386,6 +409,7 @@ async def ingest_raw_listing(
             deal_reasoning=parsed.deal_reasoning,
             bedrooms=parsed.bedrooms,
             bathrooms=parsed.bathrooms,
+            home_type=parsed.home_type.value,
             square_feet=parsed.square_feet,
             dogs_allowed=parsed.dogs_allowed,
             dog_restrictions=parsed.dog_restrictions,
@@ -423,7 +447,7 @@ async def ingest_raw_listing(
 
     bronze.listing_id = master_row.id
 
-    # 4. GOLD LAYER: Notifications & optional Google Sheets sync
+    # 4. GOLD LAYER: Notifications (dashboard-only per hit; batch email handled by scheduled refresh)
     alerts_triggered = evaluate_listing_notifications(
         db,
         listing=master_row,
@@ -432,6 +456,7 @@ async def ingest_raw_listing(
         price_changed=price_changed,
         previous_price=previous_price,
         settings=cfg,
+        send_immediate_email=False,
     )
 
     db.commit()
@@ -937,21 +962,110 @@ def _is_already_captured(db: Session, raw_input: RawListingInput) -> bool:
 async def run_quick_refresh(
     db: Session,
     settings: Optional[Settings] = None,
+    request: Optional[RefreshPullRequest] = None,
 ) -> RefreshPullResponse:
-    """Execute a Quick Refresh Pull across all enabled automated sources."""
-    cfg = settings or get_settings()
+    """Execute a Quick Refresh Pull across selected websites & target location/map area.
+
+    - Supports manual pulls (dashboard button, map 'Search This Area', CLI) with NO email spam.
+    - Supports scheduled pulls (`trigger_source='scheduled'`) with a cooldown guard
+      (default 60 min) and ONE consolidated batch email when new hits are found.
+    """
+    base_cfg = settings or get_settings()
+    req = request or RefreshPullRequest()
     started_at = datetime.now(timezone.utc)
 
-    sources = db.query(SavedSearchSource).filter(SavedSearchSource.enabled.is_(True)).all()
-    summaries: list[RefreshSourceSummary] = []
+    prefs = get_or_create_preferences(db, base_cfg)
+    cfg = apply_preferences_to_settings(base_cfg, prefs)
 
+    # 1. Scheduled Cooldown Guard: skip if manually/automatically refreshed within cooldown window
+    if req.trigger_source == "scheduled" and not req.force and prefs.last_refresh_at is not None:
+        last_dt = prefs.last_refresh_at
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+        elapsed_min = (started_at - last_dt).total_seconds() / 60.0
+        if elapsed_min < prefs.schedule_cooldown_minutes:
+            reason = (
+                f"Skipped scheduled run: already refreshed {elapsed_min:.0f} min ago "
+                f"(cooldown: {prefs.schedule_cooldown_minutes} min)."
+            )
+            return RefreshPullResponse(
+                started_at=started_at,
+                finished_at=datetime.now(timezone.utc),
+                trigger_source=req.trigger_source,
+                skipped_reason=reason,
+                location_label=prefs.location_query,
+            )
+
+    # 2. Resolve checked websites/platforms
+    if req.platforms is not None:
+        selected_platforms = {p.strip() for p in req.platforms if p.strip()}
+    else:
+        selected_platforms = set(json.loads(prefs.enabled_platforms_json or "[]"))
+    selected_lower = {p.lower() for p in selected_platforms}
+
+    # 3. Resolve target location (map coordinates, explicit city/ZIP, or saved preferences)
+    location_label = prefs.location_query
+    target_radius = req.radius_miles or prefs.radius_miles
+    dynamic_source_dicts: list[dict[str, str]] = []
+
+    if req.center_lat is not None and req.center_lon is not None:
+        geo_info = await reverse_geocode_coords(req.center_lat, req.center_lon, settings=cfg)
+        location_label = f"{geo_info['label']} ({target_radius:g} mi)"
+        dynamic_source_dicts = build_dynamic_location_sources(
+            city=geo_info["city"],
+            state=geo_info["state"],
+            zip_code=geo_info["zip_code"],
+            radius_miles=target_radius,
+            prefs=prefs,
+            selected_platforms=selected_platforms,
+        )
+    elif req.location_query:
+        geo_info = await geocode_location(req.location_query, settings=cfg)
+        location_label = f"{geo_info['label']} ({target_radius:g} mi)"
+        dynamic_source_dicts = build_dynamic_location_sources(
+            city=geo_info["city"],
+            state=geo_info["state"],
+            zip_code=geo_info["zip_code"],
+            radius_miles=target_radius,
+            prefs=prefs,
+            selected_platforms=selected_platforms,
+        )
+
+    # 4. Assemble execution list: dynamic location sources + enabled SavedSearchSources matching checkboxes
+    db_sources = db.query(SavedSearchSource).filter(SavedSearchSource.enabled.is_(True)).all()
+    filtered_db_sources = [
+        s
+        for s in db_sources
+        if not selected_lower or s.platform.lower() in selected_lower or s.source_type == "watch_folder"
+    ]
+
+    # When targeting a custom map area or location query, prefer dynamic sources for built-in
+    # platforms while still keeping any custom user-added sources / watch folders / Gmail alerts.
+    built_in_platforms = {"craigslist", "zumper", "redfin", "rent.com", "padmapper"}
+    run_queue: list[tuple[Optional[SavedSearchSource], str, str, str, str]] = []
+    seen_targets: set[str] = set()
+
+    if dynamic_source_dicts:
+        for d in dynamic_source_dicts:
+            seen_targets.add(d["target"])
+            run_queue.append((None, d["name"], d["source_type"], d["target"], d["platform"]))
+        for s in filtered_db_sources:
+            if s.platform.lower() not in built_in_platforms and s.target not in seen_targets:
+                seen_targets.add(s.target)
+                run_queue.append((s, s.name, s.source_type, s.target, s.platform))
+    else:
+        for s in filtered_db_sources:
+            seen_targets.add(s.target)
+            run_queue.append((s, s.name, s.source_type, s.target, s.platform))
+
+    summaries: list[RefreshSourceSummary] = []
     total_new = 0
     total_dups = 0
     total_applied = 0
     total_alerts = 0
-    has_gmail_source = any(s.source_type == "gmail_query" for s in sources)
+    has_gmail_source = any(item[2] == "gmail_query" for item in run_queue)
     has_default_folder = any(
-        s.source_type == "watch_folder" and Path(s.target) == cfg.inbox_path for s in sources
+        item[2] == "watch_folder" and Path(item[3]) == cfg.inbox_path for item in run_queue
     )
 
     async def _process_candidates(
@@ -1007,25 +1121,29 @@ async def run_quick_refresh(
     }
     ssl_ctx = build_ssl_context()
 
-    for src in sources:
-        src.last_pulled_at = datetime.now(timezone.utc)
-        if src.source_type == "gmail_query":
-            cands, note = _pull_gmail_alert_candidates(cfg, query_filter=src.target)
-            src.last_status = note or f"Pulled {len(cands)} email candidate(s)"
+    for db_row, src_name, src_type, src_target, src_platform in run_queue:
+        if db_row is not None:
+            db_row.last_pulled_at = datetime.now(timezone.utc)
+
+        if src_type == "gmail_query":
+            cands, note = _pull_gmail_alert_candidates(cfg, query_filter=src_target)
+            if db_row is not None:
+                db_row.last_status = note or f"Pulled {len(cands)} email candidate(s)"
             summaries.append(
                 await _process_candidates(
-                    src.name,
-                    src.source_type,
+                    src_name,
+                    src_type,
                     cands,
                     detail=note,
                     status="skipped" if note and not cands else "ok",
                 )
             )
-        elif src.source_type == "watch_folder":
-            cands = _pull_watch_folder_candidates(Path(src.target))
-            src.last_status = f"Scanned {len(cands)} file candidate(s)"
-            summaries.append(await _process_candidates(src.name, src.source_type, cands))
-        elif src.source_type in {"search_url", "feed_json"}:
+        elif src_type == "watch_folder":
+            cands = _pull_watch_folder_candidates(Path(src_target))
+            if db_row is not None:
+                db_row.last_status = f"Scanned {len(cands)} file candidate(s)"
+            summaries.append(await _process_candidates(src_name, src_type, cands))
+        elif src_type in {"search_url", "feed_json"}:
             try:
                 async with httpx.AsyncClient(
                     timeout=18.0,
@@ -1033,17 +1151,18 @@ async def run_quick_refresh(
                     follow_redirects=True,
                     verify=ssl_ctx,
                 ) as client:
-                    resp = await client.get(src.target)
+                    resp = await client.get(src_target)
                     if resp.status_code in (202, 401, 403, 429):
                         note = (
-                            f"HTTP {resp.status_code} challenge/rate-limit from {src.platform}; "
+                            f"HTTP {resp.status_code} challenge/rate-limit from {src_platform}; "
                             "Gmail Saved-Search Alerts or the Bookmarklet still capture this site."
                         )
-                        src.last_status = note
+                        if db_row is not None:
+                            db_row.last_status = note
                         summaries.append(
                             RefreshSourceSummary(
-                                source_name=src.name,
-                                source_type=src.source_type,
+                                source_name=src_name,
+                                source_type=src_type,
                                 status="blocked",
                                 detail=note,
                             )
@@ -1053,7 +1172,7 @@ async def run_quick_refresh(
 
                     cands: list[RawListingInput] = []
                     if (
-                        src.source_type == "feed_json"
+                        src_type == "feed_json"
                         or "application/json" in resp.headers.get("content-type", "")
                     ):
                         payload: Any = resp.json()
@@ -1070,10 +1189,10 @@ async def run_quick_refresh(
                                     source_url=str(
                                         item.get("source_url")
                                         or item.get("url")
-                                        or f"{src.target}#item-{idx}"
+                                        or f"{src_target}#item-{idx}"
                                     ),
                                     source_platform=str(
-                                        item.get("source_platform") or src.platform
+                                        item.get("source_platform") or src_platform
                                     ),
                                     raw_text=str(item.get("raw_text") or json.dumps(item)),
                                     ingest_channel="saved_search",
@@ -1081,7 +1200,7 @@ async def run_quick_refresh(
                             )
                     else:
                         raw_cands = _extract_candidates_from_html(
-                            resp.text, src.target, src.platform
+                            resp.text, src_target, src_platform
                         )
                         cands = await _enrich_candidates_with_detail_pages(
                             db,
@@ -1090,20 +1209,22 @@ async def run_quick_refresh(
                             max_fetches=MAX_DETAIL_FETCHES_PER_SOURCE,
                         )
 
-                src.last_status = f"Fetched {len(cands)} listing candidate(s)"
-                summaries.append(await _process_candidates(src.name, src.source_type, cands))
+                if db_row is not None:
+                    db_row.last_status = f"Fetched {len(cands)} listing candidate(s)"
+                summaries.append(await _process_candidates(src_name, src_type, cands))
             except Exception as exc:
-                src.last_status = f"Error: {exc}"
+                if db_row is not None:
+                    db_row.last_status = f"Error: {exc}"
                 summaries.append(
                     RefreshSourceSummary(
-                        source_name=src.name,
-                        source_type=src.source_type,
+                        source_name=src_name,
+                        source_type=src_type,
                         status="error",
                         detail=str(exc),
                     )
                 )
 
-    if not has_gmail_source and cfg.gmail_imap_enabled:
+    if not has_gmail_source and cfg.gmail_imap_enabled and (not selected_lower or "gmail alert" in selected_lower):
         cands, note = _pull_gmail_alert_candidates(cfg)
         summaries.append(
             await _process_candidates("Gmail Saved Search Alerts", "gmail_imap", cands, detail=note)
@@ -1116,24 +1237,31 @@ async def run_quick_refresh(
                 await _process_candidates("Local Inbox Folder", "watch_folder", cands)
             )
 
+    # Record last refresh timestamp so scheduled runs respect the 1-hour cooldown
+    prefs.last_refresh_at = datetime.now(timezone.utc)
     db.commit()
+
     sheets_synced = False
     if cfg.auto_sync_sheets and (total_new > 0 or total_dups > 0):
         sheets_synced = sync_listings_to_sheet(db, settings=cfg)
 
-    emails_sent = (
-        db.query(NotificationLog)
-        .filter(
-            NotificationLog.created_at >= started_at,
-            NotificationLog.email_sent.is_(True),
-        )
-        .count()
-    )
+    # Send ONE consolidated batch email ONLY on scheduled runs when new alerts exist
+    emails_sent = 0
+    if req.trigger_source == "scheduled" and total_alerts > 0:
+        if send_consolidated_refresh_email(
+            db,
+            started_at=started_at,
+            location_label=location_label or "South Bay",
+            settings=cfg,
+        ):
+            emails_sent = 1
 
     finished_at = datetime.now(timezone.utc)
     return RefreshPullResponse(
         started_at=started_at,
         finished_at=finished_at,
+        trigger_source=req.trigger_source,
+        location_label=location_label,
         sources_checked=len(summaries),
         new_listings=total_new,
         duplicates_merged=total_dups,

@@ -2,19 +2,22 @@
 
 Handles two primary alert workflows requested by Kyle & Cindy:
 1. `NEW_MATCH`: Fires when a newly discovered listing passes all hard filters
-   (Toto 22 lbs, >=2bd/2ba, <=$4,800/mo) and meets `MIN_ALERT_SCORE`.
+   (Toto 22 lbs, >=2bd/2ba, <=$4,800/mo effective rent) and meets `MIN_ALERT_SCORE`.
 2. `APPLIED_PRICE_CHANGE` / `APPLIED_MATCH_REMINDER`: Fires when a refresh pull or
    bookmarklet capture matches a listing you have ALREADY applied to
    (`application_status == APPLIED`), or when an applied listing receives a price
-   drop or cross-platform update, ensuring you never lose track of active applications.
+   drop or cross-platform update.
 
-Alerts are always persisted to SQLite (`NotificationLog`) for the Web Dashboard
-and dispatched via SMTP email (e.g. Gmail App Password to `lo7kyle@gmail.com`)
-whenever SMTP credentials are configured.
+Email Delivery Policy:
+- Individual listing ingests and **manual** refresh pulls log alerts to the Web
+  Dashboard (`NotificationLog`) WITHOUT sending per-hit emails.
+- **Scheduled** refresh pulls (`trigger_source="scheduled"`) consolidate ALL hits
+  from that run into **1 single batch digest email** (and send nothing if 0 hits).
 """
 
 from datetime import datetime, timezone
 from email.message import EmailMessage
+import json
 import logging
 import smtplib
 from typing import Optional, Tuple
@@ -70,9 +73,9 @@ def _create_notification(
     title: str,
     message: str,
     settings: Settings,
-    send_email: bool = True,
+    send_email: bool = False,
 ) -> NotificationLog:
-    """Persist a NotificationLog row and optionally send an email."""
+    """Persist a NotificationLog row and optionally send an immediate single email."""
     email_sent = False
     if send_email:
         email_body = (
@@ -80,7 +83,7 @@ def _create_notification(
             f"{'=' * len(title)}\n\n"
             f"{message}\n\n"
             f"Address: {listing.address or 'N/A'}, {listing.city or 'South Bay'} {listing.zip_code or ''}\n"
-            f"Rent: ${listing.price_monthly:,.0f}/mo | Layout: {listing.bedrooms}bd/{listing.bathrooms:g}ba\n"
+            f"Rent: ${listing.price_monthly:,.0f}/mo | Layout: {listing.bedrooms}bd/{listing.bathrooms:g}ba ({listing.home_type})\n"
             f"Score: {listing.score} | Application Status: {listing.application_status}\n"
             f"Summary: {listing.llm_summary}\n"
         )
@@ -107,10 +110,12 @@ def evaluate_listing_notifications(
     price_changed: bool,
     previous_price: Optional[float],
     settings: Optional[Settings] = None,
+    send_immediate_email: bool = False,
 ) -> list[str]:
-    """Evaluate whether a listing insert/update warrants dashboard + email alerts.
+    """Evaluate whether a listing insert/update warrants dashboard alerts.
 
-    Returns a list of human-readable alert summaries triggered in this step.
+    By default `send_immediate_email=False` so manual runs never spam email and
+    scheduled runs consolidate all hits into ONE batch digest email.
     """
     cfg = settings or get_settings()
     triggered: list[str] = []
@@ -137,6 +142,7 @@ def evaluate_listing_notifications(
                 title=title,
                 message=msg,
                 settings=cfg,
+                send_email=send_immediate_email,
             )
             triggered.append(title)
         elif listing.is_eligible:
@@ -153,15 +159,22 @@ def evaluate_listing_notifications(
                 title=title,
                 message=msg,
                 settings=cfg,
+                send_email=send_immediate_email,
             )
             triggered.append(title)
 
     # Case 2: Brand-new listing matching criteria and exceeding score threshold
     if is_new and listing.is_eligible and listing.score >= cfg.min_alert_score:
+        eff_note = (
+            f" (Net effective ${listing.effective_price_monthly:,.0f}/mo with {listing.concession_deal})"
+            if listing.effective_price_monthly
+            and listing.effective_price_monthly < listing.price_monthly
+            else ""
+        )
         title = f"New Match (Score {listing.score}): {listing.title}"
         msg = (
-            f"New eligible South Bay listing for Kyle, Cindy & Toto: "
-            f"${listing.price_monthly:,.0f}/mo, {listing.bedrooms}bd/{listing.bathrooms:g}ba "
+            f"New eligible {listing.home_type.replace('_', ' ').title()} match: "
+            f"${listing.price_monthly:,.0f}/mo{eff_note}, {listing.bedrooms}bd/{listing.bathrooms:g}ba "
             f"in {listing.city or 'South Bay'}."
         )
         _create_notification(
@@ -171,10 +184,84 @@ def evaluate_listing_notifications(
             title=title,
             message=msg,
             settings=cfg,
+            send_email=send_immediate_email,
         )
         triggered.append(title)
 
     return triggered
+
+
+def send_consolidated_refresh_email(
+    db: Session,
+    started_at: datetime,
+    location_label: str = "South Bay",
+    settings: Optional[Settings] = None,
+) -> bool:
+    """Send ONE consolidated batch email for all alerts generated during a scheduled run.
+
+    Returns True if a single batch email was dispatched, False if there were 0 new alerts
+    or SMTP is not configured.
+    """
+    cfg = settings or get_settings()
+    pending = (
+        db.query(NotificationLog)
+        .filter(
+            NotificationLog.created_at >= started_at,
+            NotificationLog.email_sent.is_(False),
+        )
+        .order_by(NotificationLog.created_at.desc())
+        .all()
+    )
+    if not pending:
+        return False
+
+    applied_alerts = [n for n in pending if n.alert_type.startswith("APPLIED_")]
+    match_alerts = [n for n in pending if not n.alert_type.startswith("APPLIED_")]
+
+    lines = [
+        f"Rentora Scheduled Digest — {location_label}",
+        "=" * (27 + len(location_label)),
+        f"Total Hits: {len(pending)} ({len(match_alerts)} new match(es), {len(applied_alerts)} applied update(s))",
+        "",
+    ]
+
+    def _format_entry(notif: NotificationLog) -> list[str]:
+        row = notif.listing
+        entry = [f"- [{notif.alert_type}] {notif.title}", f"  {notif.message}"]
+        if row:
+            urls = json.loads(row.source_urls_json or "[]")
+            rent_str = f"${row.price_monthly:,.0f}/mo"
+            if row.effective_price_monthly and row.effective_price_monthly < row.price_monthly:
+                rent_str += f" -> ${row.effective_price_monthly:,.0f}/mo effective ({row.concession_deal})"
+            entry.append(
+                f"  Details: {row.bedrooms}bd/{row.bathrooms:g}ba | {row.home_type} | {rent_str} | Score {row.score}"
+            )
+            if row.address or row.city:
+                entry.append(f"  Location: {row.address or 'N/A'}, {row.city or ''} {row.zip_code or ''}")
+            if row.deal_reasoning:
+                entry.append(f"  Deal Math: {row.deal_reasoning}")
+            if urls:
+                entry.append(f"  Link: {urls[0]}")
+        entry.append("")
+        return entry
+
+    if applied_alerts:
+        lines.append("--- APPLIED LISTING UPDATES ---")
+        for n in applied_alerts:
+            lines.extend(_format_entry(n))
+
+    if match_alerts:
+        lines.append("--- NEW MATCHING LISTINGS ---")
+        for n in match_alerts:
+            lines.extend(_format_entry(n))
+
+    subject = f"[Rentora] {len(pending)} New Rental Hit(s) in {location_label}"
+    sent = send_email_alert(subject=subject, body_text="\n".join(lines), settings=cfg)
+    if sent:
+        for n in pending:
+            n.email_sent = True
+        db.commit()
+    return sent
 
 
 def send_applied_tracking_digest(
