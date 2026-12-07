@@ -133,3 +133,101 @@ def test_quick_refresh_pull_reads_local_inbox_folder(tmp_path: Path) -> None:
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_preferences_update_consolidated_scheduled_email_and_cooldown(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from app.services import notifications as notif_module
+
+    sent_emails: list[tuple[str, str]] = []
+
+    def fake_send_email(subject: str, body_text: str, settings=None) -> bool:
+        sent_emails.append((subject, body_text))
+        return True
+
+    monkeypatch.setattr(notif_module, "send_email_alert", fake_send_email)
+
+    client, inbox_dir, engine = _setup_test_client(tmp_path)
+    try:
+        # 1. Edit search criteria via /api/v1/preferences
+        prefs = client.get("/api/v1/preferences").json()
+        assert prefs["radius_miles"] == 10.0
+        prefs["location_query"] = "Santa Clara, CA"
+        prefs["radius_miles"] = 5.0
+        prefs["enabled_platforms"] = ["Craigslist", "Redfin"]
+        upd = client.put("/api/v1/preferences", json=prefs)
+        assert upd.status_code == 200
+        assert upd.json()["location_query"] == "Santa Clara, CA"
+        assert upd.json()["radius_miles"] == 5.0
+
+        # 2. Manual refresh with 1 hit -> NO email sent
+        (inbox_dir / "manual_hit.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "source_url": "https://redfin.com/CA/Santa-Clara/home/101",
+                        "source_platform": "Redfin",
+                        "raw_text": (
+                            "1200 Benton St, Santa Clara, CA 95050. "
+                            "3 bed / 2 bath townhouse, 1500 sqft, $4,100/mo. "
+                            "Dogs allowed, fenced yard, garage, in-unit laundry."
+                        ),
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        m_res = client.post("/api/v1/refresh", json={"trigger_source": "manual"})
+        assert m_res.status_code == 200
+        assert m_res.json()["new_listings"] == 1
+        assert m_res.json()["emails_sent"] == 0
+        assert len(sent_emails) == 0
+
+        # 3. Scheduled refresh immediately after manual pull -> skipped by 60-min cooldown!
+        s_skip = client.post("/api/v1/refresh", json={"trigger_source": "scheduled"})
+        assert s_skip.status_code == 200
+        assert s_skip.json()["skipped_reason"] is not None
+        assert "already refreshed" in s_skip.json()["skipped_reason"].lower()
+        assert len(sent_emails) == 0
+
+        # 4. Forced scheduled refresh with 2 new hits -> EXACTLY 1 consolidated batch email
+        (inbox_dir / "sched_batch.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "source_url": "https://redfin.com/CA/San-Jose/home/201",
+                        "source_platform": "Redfin",
+                        "raw_text": (
+                            "2800 N First St, North San Jose, CA 95134. "
+                            "3 bed / 2 bath single family house, 1700 sqft, $4,300/mo. "
+                            "Dogs allowed, fenced yard, garage, in-unit laundry."
+                        ),
+                    },
+                    {
+                        "source_url": "https://redfin.com/CA/San-Jose/home/202",
+                        "source_platform": "Redfin",
+                        "raw_text": (
+                            "3100 Zanker Rd, North San Jose, CA 95134. "
+                            "2 bed / 2 bath apartment, 1250 sqft, $3,800/mo. "
+                            "Dogs allowed, garage, in-unit laundry."
+                        ),
+                    },
+                ]
+            ),
+            encoding="utf-8",
+        )
+        s_run = client.post(
+            "/api/v1/refresh",
+            json={"trigger_source": "scheduled", "force": True},
+        )
+        assert s_run.status_code == 200
+        s_data = s_run.json()
+        assert s_data["new_listings"] == 2
+        assert s_data["emails_sent"] == 1
+        assert len(sent_emails) == 1
+        assert "2 New Rental Hit" in sent_emails[0][0]
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

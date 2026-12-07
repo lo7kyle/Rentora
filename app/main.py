@@ -3,11 +3,12 @@
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
+import json
 import logging
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -23,10 +24,13 @@ from app.schemas import (
     ListingRecord,
     NotificationOut,
     RawListingInput,
+    RefreshPullRequest,
     RefreshPullResponse,
     SavedSearchSourceCreate,
     SavedSearchSourceOut,
+    SearchPreferencesSchema,
 )
+from app.services.geo import geocode_location
 from app.services.ingestor import (
     ingest_raw_listing,
     run_quick_refresh,
@@ -34,6 +38,10 @@ from app.services.ingestor import (
     silver_model_to_record,
 )
 from app.services.notifications import send_applied_tracking_digest
+from app.services.preferences import (
+    get_or_create_preferences,
+    preferences_to_schema,
+)
 from app.services.sheets_sync import pull_notes_from_sheet, sync_listings_to_sheet
 
 logger = logging.getLogger(__name__)
@@ -47,7 +55,11 @@ async def _background_refresh_loop(interval_minutes: int) -> None:
         await asyncio.sleep(interval_minutes * 60)
         db = SessionLocal()
         try:
-            await run_quick_refresh(db, settings=get_settings())
+            await run_quick_refresh(
+                db,
+                settings=get_settings(),
+                request=RefreshPullRequest(trigger_source="scheduled"),
+            )
         except Exception as exc:
             logger.warning("Background refresh pull encountered error: %s", exc)
         finally:
@@ -150,11 +162,64 @@ async def parse_and_ingest_listing(
 
 @app.post("/api/v1/refresh", response_model=RefreshPullResponse, tags=["Refresh"])
 async def trigger_quick_refresh(
+    payload: Optional[RefreshPullRequest] = Body(default=None),
     db: Session = Depends(get_db),
     cfg: Settings = Depends(get_settings),
 ) -> RefreshPullResponse:
-    """Run a Quick Refresh Pull across Gmail alerts, saved search URLs, and inbox folder."""
-    return await run_quick_refresh(db, settings=cfg)
+    """Run a Quick Refresh Pull for the active criteria, city/ZIP, or map selection."""
+    return await run_quick_refresh(db, settings=cfg, request=payload)
+
+
+@app.get("/api/v1/preferences", response_model=SearchPreferencesSchema, tags=["Preferences"])
+def get_search_preferences(
+    db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_settings),
+) -> SearchPreferencesSchema:
+    """Return current editable search location, radius, home types, and website filters."""
+    row = get_or_create_preferences(db, cfg)
+    return preferences_to_schema(row)
+
+
+@app.put("/api/v1/preferences", response_model=SearchPreferencesSchema, tags=["Preferences"])
+async def update_search_preferences(
+    payload: SearchPreferencesSchema,
+    db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_settings),
+) -> SearchPreferencesSchema:
+    """Persist updated search criteria and geocode location_query if changed."""
+    row = get_or_create_preferences(db, cfg)
+    location_changed = payload.location_query.strip().lower() != row.location_query.strip().lower()
+
+    row.location_query = payload.location_query.strip() or "San Jose, CA"
+    row.radius_miles = payload.radius_miles
+    if location_changed or payload.center_lat is None or payload.center_lon is None:
+        geo = await geocode_location(row.location_query, settings=cfg)
+        row.center_lat = geo["lat"]
+        row.center_lon = geo["lon"]
+    else:
+        row.center_lat = payload.center_lat
+        row.center_lon = payload.center_lon
+
+    row.max_monthly_rent = payload.max_monthly_rent
+    row.min_bedrooms = payload.min_bedrooms
+    row.min_bathrooms = payload.min_bathrooms
+    row.toto_weight_lbs = payload.toto_weight_lbs
+    row.dogs_required = payload.dogs_required
+    row.home_types_json = json.dumps(payload.home_types)
+    row.enabled_platforms_json = json.dumps(payload.enabled_platforms)
+    row.schedule_cooldown_minutes = payload.schedule_cooldown_minutes
+    db.commit()
+    db.refresh(row)
+    return preferences_to_schema(row)
+
+
+@app.get("/api/v1/geo/lookup", tags=["Preferences"])
+async def lookup_location_coords(
+    q: str = Query(..., min_length=2),
+    cfg: Settings = Depends(get_settings),
+) -> dict:
+    """Geocode a city or ZIP code for framing the interactive map."""
+    return await geocode_location(q, settings=cfg)
 
 
 @app.get("/api/v1/listings", response_model=list[ListingRecord], tags=["Listings"])

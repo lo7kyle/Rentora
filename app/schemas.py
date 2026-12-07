@@ -47,6 +47,17 @@ class ApplicationStatus(str, Enum):
     ARCHIVED = "ARCHIVED"
 
 
+class HomeType(str, Enum):
+    """Property structure classification for map & table filtering."""
+
+    APARTMENT = "APARTMENT"
+    TOWNHOUSE = "TOWNHOUSE"
+    SINGLE_FAMILY = "SINGLE_FAMILY"
+    CONDO = "CONDO"
+    DUPLEX = "DUPLEX"
+    OTHER = "OTHER"
+
+
 class RawListingInput(BaseModel):
     """Bronze Layer: Unprocessed listing content and its origin metadata."""
 
@@ -116,6 +127,10 @@ class ParsedRentalListing(BaseModel):
     )
     bedrooms: int = Field(ge=0, description="Number of bedrooms")
     bathrooms: float = Field(gt=0, description="Number of bathrooms")
+    home_type: HomeType = Field(
+        default=HomeType.OTHER,
+        description="Property type: APARTMENT, TOWNHOUSE, SINGLE_FAMILY, CONDO, DUPLEX, or OTHER",
+    )
     square_feet: Optional[int] = Field(
         default=None,
         gt=0,
@@ -340,6 +355,9 @@ class RefreshPullResponse(BaseModel):
 
     started_at: datetime
     finished_at: datetime
+    trigger_source: str = "manual"
+    skipped_reason: Optional[str] = None
+    location_label: Optional[str] = None
     sources_checked: int = 0
     new_listings: int = 0
     duplicates_merged: int = 0
@@ -348,3 +366,62 @@ class RefreshPullResponse(BaseModel):
     emails_sent: int = 0
     sheets_synced: bool = False
     source_summaries: list[RefreshSourceSummary] = Field(default_factory=list)
+
+
+class SearchPreferencesSchema(BaseModel):
+    """Editable user search criteria persisted in SQLite for map & scraping control."""
+
+    location_query: str = Field(
+        default="San Jose, CA",
+        description="Target city, neighborhood, or 5-digit ZIP code",
+    )
+    radius_miles: float = Field(
+        default=10.0,
+        ge=1.0,
+        le=50.0,
+        description="Search radius in miles around the target location",
+    )
+    center_lat: Optional[float] = Field(default=37.3861)
+    center_lon: Optional[float] = Field(default=-121.9235)
+    max_monthly_rent: float = Field(default=4800.0, gt=0)
+    min_bedrooms: int = Field(default=2, ge=0)
+    min_bathrooms: float = Field(default=2.0, gt=0)
+    toto_weight_lbs: float = Field(default=22.0, gt=0)
+    dogs_required: bool = True
+    home_types: list[str] = Field(
+        default_factory=lambda: ["APARTMENT", "TOWNHOUSE", "SINGLE_FAMILY", "CONDO", "DUPLEX", "OTHER"]
+    )
+    enabled_platforms: list[str] = Field(
+        default_factory=lambda: ["Craigslist", "Zumper", "Redfin", "Rent.com", "PadMapper", "Gmail Alert"]
+    )
+    schedule_cooldown_minutes: int = Field(
+        default=60,
+        ge=5,
+        le=1440,
+        description="Skip scheduled runs if another refresh ran within this many minutes",
+    )
+    last_refresh_at: Optional[datetime] = None
+
+
+class RefreshPullRequest(BaseModel):
+    """Optional parameters for a targeted location, radius, or map-bounds refresh pull."""
+
+    trigger_source: str = Field(
+        default="manual",
+        description="'manual' (dashboard/map/CLI — no email) or 'scheduled' (1 consolidated batch email)",
+    )
+    location_query: Optional[str] = Field(
+        default=None,
+        description="Override city or ZIP code for this pull (e.g. 'Santa Clara, CA' or '95134')",
+    )
+    radius_miles: Optional[float] = Field(default=None, ge=1.0, le=50.0)
+    center_lat: Optional[float] = None
+    center_lon: Optional[float] = None
+    platforms: Optional[list[str]] = Field(
+        default=None,
+        description="Optional subset of platform names to scrape on this run",
+    )
+    force: bool = Field(
+        default=False,
+        description="Bypass scheduled cooldown guard when explicitly requested",
+    )

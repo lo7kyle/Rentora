@@ -17,7 +17,7 @@ import re
 from typing import Optional, Tuple
 
 from app.config import Settings, get_settings
-from app.schemas import LaundryType, ParsedRentalListing, ParkingType, RawListingInput
+from app.schemas import HomeType, LaundryType, ParsedRentalListing, ParkingType, RawListingInput
 from app.services.ssl_utils import ensure_ca_bundle_env
 
 logger = logging.getLogger(__name__)
@@ -215,6 +215,7 @@ def build_extraction_prompt(raw_input: RawListingInput, settings: Settings) -> s
         "(e.g., 'small dogs under 20 lbs'), or 'no pets' clauses. If dogs are allowed with "
         "a fee/deposit, set dogs_allowed=true and capture the limits in dog_restrictions.\n"
         "- Detect whether there is a private fenced yard (has_fenced_yard=true).\n"
+        "- Classify home_type as one of: APARTMENT, TOWNHOUSE, SINGLE_FAMILY, CONDO, DUPLEX, or OTHER.\n"
         "- Classify laundry (IN_UNIT, IN_BUILDING, HOOKUPS, NONE, UNKNOWN) and parking "
         "(GARAGE, DRIVEWAY, DEDICATED_SURFACE, STREET, NONE, UNKNOWN).\n"
         "- Highlight neighborhood safety, walkability, nearby parks, extra utility fees, "
@@ -399,6 +400,23 @@ def fallback_parse_listing(
     else:
         parking = ParkingType.UNKNOWN
 
+    # 8b. Home type classification (Apartment, Townhouse, Single Family, Condo, Duplex)
+    if re.search(r"\b(?:townhome|townhouse|town\s+home|town\s+house)\b", lower):
+        home_type = HomeType.TOWNHOUSE
+    elif re.search(
+        r"\b(?:single[\s\-]?family|sfh|detached\s+home|bungalow|house\s+for\s+rent|private\s+house)\b",
+        lower,
+    ):
+        home_type = HomeType.SINGLE_FAMILY
+    elif re.search(r"\b(?:condo|condominium)\b", lower):
+        home_type = HomeType.CONDO
+    elif re.search(r"\b(?:duplex|triplex|fourplex)\b", lower):
+        home_type = HomeType.DUPLEX
+    elif re.search(r"\b(?:apartment|apt|apartments|flat|community|leasing\s+office)\b", lower):
+        home_type = HomeType.APARTMENT
+    else:
+        home_type = HomeType.OTHER
+
     # 9. Concessions & effective rent calculation
     concession_deal, effective_price, deal_reasoning = detect_concession_and_effective_rent(
         price_monthly,
@@ -456,6 +474,7 @@ def fallback_parse_listing(
         deal_reasoning=deal_reasoning,
         bedrooms=bedrooms,
         bathrooms=bathrooms,
+        home_type=home_type,
         square_feet=square_feet,
         dogs_allowed=dogs_allowed,
         dog_restrictions=dog_restrictions,

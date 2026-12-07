@@ -43,6 +43,7 @@ LISTINGS_HEADERS = [
     "Deal Reasoning",
     "Beds",
     "Baths",
+    "Home Type",
     "SqFt",
     "$/SqFt",
     "Dogs OK (22lb Toto)",
@@ -96,6 +97,7 @@ def _format_listing_row(row: SilverListing) -> list[Any]:
         row.deal_reasoning or "",
         row.bedrooms,
         row.bathrooms,
+        row.home_type,
         row.square_feet or "",
         row.price_per_sqft if row.price_per_sqft is not None else "",
         "YES" if (row.dogs_allowed and row.toto_eligible) else "NO",
@@ -205,7 +207,7 @@ def _sync_via_cli(
         return False
 
     ops = [
-        {"op": "clear", "range": "Listings!A1:AC1000"},
+        {"op": "clear", "range": "Listings!A1:AD1000"},
         {"op": "write", "range": "Listings!A1", "data": listings_matrix},
         {"op": "clear", "range": "Applications!A1:J1000"},
         {"op": "write", "range": "Applications!A1", "data": apps_matrix},

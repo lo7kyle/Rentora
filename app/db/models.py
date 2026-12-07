@@ -52,6 +52,7 @@ class SilverListing(Base):
     deal_reasoning: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     bedrooms: Mapped[int] = mapped_column(Integer, nullable=False)
     bathrooms: Mapped[float] = mapped_column(Float, nullable=False)
+    home_type: Mapped[str] = mapped_column(String(32), nullable=False, default="OTHER")
     square_feet: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     dogs_allowed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dog_restrictions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -135,3 +136,38 @@ class NotificationLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     listing: Mapped[Optional[SilverListing]] = relationship(back_populates="notifications")
+
+
+class SearchPreferences(Base):
+    """Singleton row persisting editable search location, radius, criteria, and refresh cooldown."""
+
+    __tablename__ = "search_preferences"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    location_query: Mapped[str] = mapped_column(String(200), nullable=False, default="San Jose, CA")
+    radius_miles: Mapped[float] = mapped_column(Float, nullable=False, default=10.0)
+    center_lat: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=37.3861)
+    center_lon: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=-121.9235)
+    max_monthly_rent: Mapped[float] = mapped_column(Float, nullable=False, default=4800.0)
+    min_bedrooms: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
+    min_bathrooms: Mapped[float] = mapped_column(Float, nullable=False, default=2.0)
+    toto_weight_lbs: Mapped[float] = mapped_column(Float, nullable=False, default=22.0)
+    dogs_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    home_types_json: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default='["APARTMENT", "TOWNHOUSE", "SINGLE_FAMILY", "CONDO", "DUPLEX", "OTHER"]',
+    )
+    enabled_platforms_json: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default='["Craigslist", "Zumper", "Redfin", "Rent.com", "PadMapper", "Gmail Alert"]',
+    )
+    schedule_cooldown_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    last_refresh_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        onupdate=utcnow,
+        nullable=False,
+    )
