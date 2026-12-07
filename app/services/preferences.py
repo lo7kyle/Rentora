@@ -106,7 +106,7 @@ def build_dynamic_location_sources(
     prefs: SearchPreferences,
     selected_platforms: set[str],
 ) -> list[dict[str, str]]:
-    """Generate targeted search URLs for any user-selected city, ZIP, or map area."""
+    """Generate targeted search URLs (Houses/Townhomes AND Apartments) for any city, ZIP, or map area."""
     max_rent = int(prefs.max_monthly_rent)
     min_beds = int(prefs.min_bedrooms)
     min_baths = int(prefs.min_bathrooms)
@@ -116,72 +116,127 @@ def build_dynamic_location_sources(
     city_slug = _slugify_city(city_clean)
     radius_int = max(1, min(50, int(round(radius_miles))))
 
+    home_types = set(json.loads(prefs.home_types_json or "[]"))
+    want_houses = (not home_types) or bool(
+        home_types & {"SINGLE_FAMILY", "TOWNHOUSE", "CONDO", "DUPLEX"}
+    )
+    want_apartments = (not home_types) or ("APARTMENT" in home_types)
+
     sources: list[dict[str, str]] = []
     enabled_lower = {p.lower() for p in selected_platforms}
 
     if "craigslist" in enabled_lower:
-        cl_params = [
+        cl_base = [
             f"min_bedrooms={min_beds}",
             f"max_price={max_rent}",
             f"search_distance={radius_int}",
         ]
         if dogs:
-            cl_params.append("pets_dog=1")
+            cl_base.append("pets_dog=1")
         if zip_code and re.fullmatch(r"\d{5}", zip_code):
-            cl_params.append(f"postal={zip_code}")
+            cl_base.append(f"postal={zip_code}")
         else:
-            cl_params.append(f"query={quote_plus(city_clean)}")
-        sources.append(
-            {
-                "name": f"Craigslist — {zip_code or city_clean} ({radius_int} mi)",
-                "source_type": "search_url",
-                "target": f"https://sfbay.craigslist.org/search/sby/apa?{'&'.join(cl_params)}",
-                "platform": "Craigslist",
-            }
-        )
+            cl_base.append(f"query={quote_plus(city_clean)}")
+
+        if want_houses:
+            # housing_type: 6=house, 9=townhouse, 2=condo, 3=duplex
+            cl_house_params = cl_base + [
+                "housing_type=6",
+                "housing_type=9",
+                "housing_type=2",
+                "housing_type=3",
+            ]
+            sources.append(
+                {
+                    "name": f"Craigslist Houses/TH — {zip_code or city_clean} ({radius_int} mi)",
+                    "source_type": "search_url",
+                    "target": f"https://sfbay.craigslist.org/search/sby/apa?{'&'.join(cl_house_params)}",
+                    "platform": "Craigslist",
+                }
+            )
+        if want_apartments:
+            sources.append(
+                {
+                    "name": f"Craigslist Apts — {zip_code or city_clean} ({radius_int} mi)",
+                    "source_type": "search_url",
+                    "target": f"https://sfbay.craigslist.org/search/sby/apa?{'&'.join(cl_base)}",
+                    "platform": "Craigslist",
+                }
+            )
 
     if "zumper" in enabled_lower:
         pet_seg = "/pet-friendly" if dogs else ""
-        sources.append(
-            {
-                "name": f"Zumper — {city_clean}, {state.upper()} ({min_beds}+bd, <=${max_rent})",
-                "source_type": "search_url",
-                "target": f"https://www.zumper.com/apartments-for-rent/{city_slug}-{state_lower}/{min_beds}-beds/under-{max_rent}{pet_seg}",
-                "platform": "Zumper",
-            }
-        )
+        if want_houses:
+            sources.append(
+                {
+                    "name": f"Zumper Houses/TH — {city_clean}, {state.upper()} ({min_beds}+bd)",
+                    "source_type": "search_url",
+                    "target": f"https://www.zumper.com/houses-for-rent/{city_slug}-{state_lower}/{min_beds}-beds/under-{max_rent}{pet_seg}",
+                    "platform": "Zumper",
+                }
+            )
+        if want_apartments:
+            sources.append(
+                {
+                    "name": f"Zumper Apts — {city_clean}, {state.upper()} ({min_beds}+bd)",
+                    "source_type": "search_url",
+                    "target": f"https://www.zumper.com/apartments-for-rent/{city_slug}-{state_lower}/{min_beds}-beds/under-{max_rent}{pet_seg}",
+                    "platform": "Zumper",
+                }
+            )
 
     if "redfin" in enabled_lower:
         price_k = f"{max_rent / 1000:.1f}k".rstrip("0").rstrip(".")
         dog_part = ",dogs-allowed" if dogs else ""
-        filter_str = f"max-price={price_k},min-beds={min_beds},min-baths={min_baths}{dog_part}"
+        base_filter = f"max-price={price_k},min-beds={min_beds},min-baths={min_baths}{dog_part}"
         city_key = city_clean.lower()
         if zip_code and re.fullmatch(r"\d{5}", zip_code):
-            redfin_url = f"https://www.redfin.com/zipcode/{zip_code}/apartments-for-rent/filter/{filter_str}"
+            redfin_prefix = f"https://www.redfin.com/zipcode/{zip_code}/apartments-for-rent/filter"
         elif city_key in REDFIN_CITY_IDS:
             cid, cname = REDFIN_CITY_IDS[city_key]
-            redfin_url = f"https://www.redfin.com/city/{cid}/CA/{cname}/apartments-for-rent/filter/{filter_str}"
+            redfin_prefix = f"https://www.redfin.com/city/{cid}/CA/{cname}/apartments-for-rent/filter"
         else:
-            redfin_url = f"https://www.redfin.com/city/17420/CA/San-Jose/apartments-for-rent/filter/{filter_str}"
-        sources.append(
-            {
-                "name": f"Redfin — {zip_code or city_clean} ({min_beds}+bd/{min_baths}+ba)",
-                "source_type": "search_url",
-                "target": redfin_url,
-                "platform": "Redfin",
-            }
-        )
+            redfin_prefix = "https://www.redfin.com/city/17420/CA/San-Jose/apartments-for-rent/filter"
+
+        if want_houses:
+            sources.append(
+                {
+                    "name": f"Redfin Houses/TH/Condos — {zip_code or city_clean}",
+                    "source_type": "search_url",
+                    "target": f"{redfin_prefix}/property-type=house+townhouse+condo,{base_filter}",
+                    "platform": "Redfin",
+                }
+            )
+        if want_apartments:
+            sources.append(
+                {
+                    "name": f"Redfin Apts — {zip_code or city_clean}",
+                    "source_type": "search_url",
+                    "target": f"{redfin_prefix}/{base_filter}",
+                    "platform": "Redfin",
+                }
+            )
 
     if "rent.com" in enabled_lower:
         dog_seg = "_pet-friendly" if dogs else ""
-        sources.append(
-            {
-                "name": f"Rent.com — {city_clean}, {state.upper()}",
-                "source_type": "search_url",
-                "target": f"https://www.rent.com/california/{city_slug}-apartments/{min_beds}-bedroom_{min_baths}-bathroom_max-price-{max_rent}{dog_seg}",
-                "platform": "Rent.com",
-            }
-        )
+        if want_houses:
+            sources.append(
+                {
+                    "name": f"Rent.com Houses — {city_clean}, {state.upper()}",
+                    "source_type": "search_url",
+                    "target": f"https://www.rent.com/california/{city_slug}-houses/{min_beds}-bedroom_{min_baths}-bathroom_max-price-{max_rent}{dog_seg}",
+                    "platform": "Rent.com",
+                }
+            )
+        if want_apartments:
+            sources.append(
+                {
+                    "name": f"Rent.com Apts — {city_clean}, {state.upper()}",
+                    "source_type": "search_url",
+                    "target": f"https://www.rent.com/california/{city_slug}-apartments/{min_beds}-bedroom_{min_baths}-bathroom_max-price-{max_rent}{dog_seg}",
+                    "platform": "Rent.com",
+                }
+            )
 
     if "padmapper" in enabled_lower:
         dog_seg = "/dog-friendly" if dogs else ""
