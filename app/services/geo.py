@@ -18,6 +18,7 @@ import httpx
 
 from app.config import Settings, get_settings
 from app.schemas import ParsedRentalListing, WalkabilityAssessment
+from app.services.ssl_utils import build_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +186,11 @@ async def assess_walkability_and_location(
     if cfg.enable_geo_lookup:
         headers = {"User-Agent": "Rentora-SouthBay-RentalPipeline/1.0 (local-research-app)"}
         try:
-            async with httpx.AsyncClient(timeout=cfg.geo_timeout_seconds, headers=headers) as client:
+            async with httpx.AsyncClient(
+                timeout=cfg.geo_timeout_seconds,
+                headers=headers,
+                verify=build_ssl_context(),
+            ) as client:
                 coords = await _geocode_nominatim(client, query)
                 if coords is not None:
                     lat, lon = coords

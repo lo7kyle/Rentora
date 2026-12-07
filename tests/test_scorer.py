@@ -121,3 +121,31 @@ def test_high_scoring_north_sj_house_with_all_bonuses() -> None:
     assert scored.score_breakdown["walkable_park_bonus"] == 10
     assert scored.score_breakdown["rent_efficiency_score"] > 0
     assert scored.score >= 125
+
+
+def test_concession_deal_brings_base_rent_under_budget_with_reasoning() -> None:
+    cfg = _base_settings()
+    listing = ParsedRentalListing(
+        title="North SJ Luxury Townhome w/ 1 Month Free",
+        address="3100 Zanker Rd",
+        city="North San Jose",
+        state="CA",
+        zip_code="95134",
+        price_monthly=4950.0,
+        concession_deal="1 month free (12-mo lease)",
+        effective_price_monthly=4537.5,
+        deal_reasoning="Listed at $4,950/mo with '1 month free': paying 11/12 months yields $4,537.50/mo net effective rent.",
+        bedrooms=3,
+        bathrooms=2.0,
+        square_feet=1700,
+        dogs_allowed=True,
+        laundry=LaundryType.IN_UNIT,
+        parking=ParkingType.GARAGE,
+        llm_summary="3bd/2ba near Micron with 1 month free move-in deal.",
+    )
+    scored = ScoredRentalListing(listing, settings=cfg)
+
+    assert scored.is_eligible is True
+    assert scored.score_breakdown["move_in_deal_bonus"] == 5
+    assert scored.price_per_sqft == round(4537.5 / 1700, 2)
+    assert any("Qualifies via move-in deal" in w for w in scored.warnings)

@@ -36,10 +36,29 @@ engine, SessionLocal = create_engine_and_sessionmaker(settings.database_url)
 
 
 def init_db(target_engine=None) -> None:
-    """Create all database tables if they do not yet exist."""
+    """Create all database tables and apply lightweight additive SQLite migrations."""
+    from sqlalchemy import inspect, text
+
     from app.db import models  # noqa: F401  # Ensure ORM models register on Base.metadata
 
-    Base.metadata.create_all(bind=target_engine or engine)
+    active_engine = target_engine or engine
+    Base.metadata.create_all(bind=active_engine)
+
+    # Lightweight additive column migration for existing local SQLite databases
+    inspector = inspect(active_engine)
+    if "silver_listings" in inspector.get_table_names():
+        existing_cols = {col["name"] for col in inspector.get_columns("silver_listings")}
+        migrations = {
+            "concession_deal": "VARCHAR(255)",
+            "effective_price_monthly": "FLOAT",
+            "deal_reasoning": "TEXT",
+        }
+        with active_engine.begin() as conn:
+            for col_name, col_type in migrations.items():
+                if col_name not in existing_cols:
+                    conn.execute(
+                        text(f"ALTER TABLE silver_listings ADD COLUMN {col_name} {col_type}")
+                    )
 
 
 def get_db() -> Generator[Session, None, None]:
