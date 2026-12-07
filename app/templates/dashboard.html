@@ -406,10 +406,38 @@
 
     function initMap() {
       map = L.map("rentoraMap", { zoomControl: true }).setView(activeSearchCenter, 11);
-      L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-        attribution: "&copy; OpenStreetMap &copy; CARTO",
+
+      // Zero-API-key tile layers (OpenStreetMap Streets + Esri World Street + Esri Satellite)
+      const osmStreets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "&copy; OpenStreetMap contributors",
         maxZoom: 19,
-      }).addTo(map);
+      });
+      const esriStreets = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+        {
+          attribution: "Tiles &copy; Esri",
+          maxZoom: 19,
+        }
+      );
+      const esriSatellite = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        {
+          attribution: "Tiles &copy; Esri",
+          maxZoom: 19,
+        }
+      );
+
+      osmStreets.addTo(map);
+      L.control.layers(
+        {
+          "Streets (OSM)": osmStreets,
+          "Streets (Esri)": esriStreets,
+          "Satellite (Inspect Yards/Parks)": esriSatellite,
+        },
+        null,
+        { position: "topright" }
+      ).addTo(map);
+
       markerLayer = L.layerGroup().addTo(map);
 
       // Show Zillow-style "Show Homes Here" button when panning/zooming outside search circle
