@@ -1,0 +1,13 @@
+.venv/
+.git/
+.pytest_cache/
+__pycache__/
+*.pyc
+.env
+data/
+*.db
+*.sqlite
+*.sqlite3
+service_account.json
+credentials*.json
+token*.json

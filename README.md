@@ -1,46 +1,161 @@
-# Rentora
+# Rentora — Rental Intelligence Pipeline
 
-Renting with Aura.
+![Python](https://img.shields.io/badge/Python-3.9%2B-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688)
+![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063)
+![Gemini API](https://img.shields.io/badge/Google-Gemini%20API-4285F4)
 
-## Module 1: Pydantic & Data Contracts
+Automated rental ingestion, structured LLM extraction, cross-platform deduplication, deterministic scoring, application tracking, and Google Sheets sync built for South Bay house hunting (**San Jose / North San Jose near Micron / Santa Clara**) with **Toto (22 lbs)** and a **$\le\$4,800$/mo** budget.
 
-This module establishes the validated data boundary for rental listings:
+---
 
-- `RawListingInput` represents unprocessed listing text and its source.
-- `ParsedRentalListing` represents structured listing facts.
-- Enums constrain laundry and parking categories.
-- Field metadata documents the contract; validators normalize state codes,
-  monthly prices, and bathroom values.
-
-### Project structure
+## System Architecture (Medallion Flow)
 
 ```text
-app/
-  __init__.py
-  schemas.py
-tests/
-  __init__.py
-  test_schemas.py
-requirements.txt
-requirements-dev.txt
+[ Unstructured & Automated Sources ]
+  - Gmail Saved-Search Alerts (Zillow / HotPads / Apartments.com / Redfin)
+  - Saved-Search URLs / JSON Feeds / Local Inbox Watch Folder (./data/inbox)
+  - 1-Click Browser Bookmarklet & Dashboard Paste Modal
+        │
+        ▼
+┌────────────────────────────────────────────────────────────────────┐
+│ BRONZE LAYER: Raw Capture & Provenance                             │
+│  - Immutable RawListingInput payload + SHA-256 deduplication hash  │
+│  - Origin tracking (source_url, source_platform, ingest_channel)   │
+└───────────────────────────────┬────────────────────────────────────┘
+                                │
+                                ▼
+┌────────────────────────────────────────────────────────────────────┐
+│ SILVER LAYER: Core Processing (FastAPI + Gemini + OpenStreetMap)   │
+│                                                                    │
+│  1. Structured Extraction (`app/services/parser.py`)               │
+│     - Gemini API (`temperature=0.0`, `response_schema`)            │
+│     - Deterministic fallback parser when offline/no API key        │
+│  2. Geospatial Park & Micron Check (`app/services/geo.py`)         │
+│     - Free OSM Nominatim + Overpass API (parks <=1.5mi / <5min)    │
+│  3. Fuzzy Entity Resolution (`app/services/deduplicator.py`)       │
+│     - Address canonicalization + rapidfuzz token-set matching      │
+│  4. Deterministic Scoring (`app/services/scorer.py`)               │
+│     - Hard filters (Toto 22lb, >=2bd/2ba, <=$4,800/mo) + weights   │
+└───────────────────────────────┬────────────────────────────────────┘
+                                │
+                                ▼
+┌────────────────────────────────────────────────────────────────────┐
+│ GOLD LAYER: Decision Matrix, Application Tracking & Alerts         │
+│  - SQLite Master Matrix (`./data/rentora.db`)                      │
+│  - Web Dashboard UI (`http://localhost:8000`)                      │
+│  - Google Sheets Two-Way Sync (`app/services/sheets_sync.py`)      │
+│  - Email + Dashboard Alerts for New Matches & Applied Listings     │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
-### Setup
+---
 
-Use Python 3.11 or newer. From the repository root, create and activate a
-virtual environment, then install the development dependencies:
+## Key Technical Features
+
+- **Deterministic Data Contracts (`app/schemas.py`):** Strict Pydantic v2 models (`RawListingInput`, `ParsedRentalListing`, `ListingRecord`) with field descriptions that guide zero-shot Gemini extraction.
+- **Toto & Household Rubric (`app/services/scorer.py`):**
+  - **Hard Filters:** Dogs must be allowed, detected weight limits must fit **22 lbs** (`TOTO_WEIGHT_LBS`), **$\ge 2$ beds / $\ge 2.0$ baths**, and **$\le \$4,800$/mo**.
+  - **Weighted Bonuses:** 3bd/2+ba (`+15`), Private Fenced Yard (`+20`), Garage/Driveway (`+10`), In-Unit Laundry (`+10`), Inverse-Linear Rent/SqFt Scale (`-10` to `+15`), Micron North San Jose Proximity (`+5` to `+10`), and Walkable/Short-Drive Park Verification (`+10` or `-10` safety red flag).
+- **Cross-Platform Entity Resolution (`app/services/deduplicator.py`):** Merges duplicate Zillow / HotPads / Facebook Marketplace / Apartments.com listings (e.g., `123 North Main Street` vs `123 N. Main St.`) while tracking multi-platform URLs and price history.
+- **Quick Refresh Pull & Auto-Ingestion (`app/services/ingestor.py`):** Press **Quick Refresh Pull** in the Web UI or run `scripts/quick_refresh.py` / `.\refresh.ps1` to pull Gmail alert emails, saved search URLs/feeds, and `./data/inbox` files automatically.
+- **Application Tracking & Notifications (`app/services/notifications.py`):** Track listing statuses (`NEW`, `INTERESTED`, `TOURED`, `APPLIED`, `WAITLISTED`, `REJECTED`, `ARCHIVED`) and get dashboard + email alerts (`lo7kyle@gmail.com`) for new high-scoring matches and price drops or re-appearances of listings you already applied for.
+
+---
+
+## Quickstart & Setup
+
+### 1. Local Python Setup
 
 ```powershell
-py -3.11 -m venv .venv
+# Clone & enter repo
+git clone https://github.com/lo7kyle/Rentora.git
+cd Rentora
+
+# Create & activate virtual environment
+py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
+
+# Configure local environment
+Copy-Item .env.example .env
 ```
 
-Run the schema tests with:
+Edit `.env` to add your `GEMINI_API_KEY` (from Google AI Studio) and optionally your Gmail App Password (`SMTP_PASSWORD` / `GMAIL_IMAP_PASSWORD`) for automated email alerts and Gmail saved-search ingestion.
+
+### 2. Run the Web Dashboard & API
 
 ```powershell
-python -m pytest
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-The next step is to use these contracts when building the local parser in
-Module 2.
+- **Web Dashboard:** `http://localhost:8000`
+- **Interactive Swagger API Docs:** `http://localhost:8000/docs`
+
+### 3. Quick Refresh Pull (Button or Script)
+
+- **UI Button:** Click **Quick Refresh Pull** in the top bar of `http://localhost:8000`.
+- **Terminal / Task Scheduler:**
+  ```powershell
+  .\refresh.ps1
+  # or directly:
+  .\.venv\Scripts\python.exe scripts\quick_refresh.py
+  ```
+- **Phase 1 Sample CLI:**
+  ```powershell
+  .\.venv\Scripts\python.exe parse_sample.py --text "2850 N First St, North San Jose, CA 95134. 3 bed / 2 bath, $4,100/mo, dogs allowed, fenced yard, garage, in-unit laundry."
+  ```
+
+### 4. Docker Setup
+
+```bash
+docker build -t rentora .
+docker run -p 8000:8000 --env-file .env rentora
+```
+
+### 5. Run Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+```
+
+---
+
+## Sample Transformation
+
+**Input (`POST /parse`):**
+
+```json
+{
+  "source_url": "https://www.zillow.com/homedetails/sample",
+  "source_platform": "Zillow",
+  "raw_text": "2850 North First Street, North San Jose, CA 95134. 3 bed / 2 bath, 1750 sqft for $4,100/mo. Dogs allowed! Private fenced backyard, 2-car garage, in-unit washer/dryer."
+}
+```
+
+**Output (Extracted & Scored Gold Record):**
+
+```json
+{
+  "is_duplicate_merge": false,
+  "alerts_triggered": ["New Match (Score 120): 2850 North First Street (3bd/2ba)"],
+  "listing": {
+    "application_status": "NEW",
+    "scoring": {
+      "is_eligible": true,
+      "toto_eligible": true,
+      "score": 120,
+      "price_per_sqft": 2.34,
+      "score_breakdown": {
+        "base_score": 50,
+        "layout_bonus_3b2b": 15,
+        "fenced_yard_bonus": 20,
+        "dedicated_parking_bonus": 10,
+        "in_unit_laundry_bonus": 10,
+        "rent_efficiency_score": 11,
+        "micron_proximity_bonus": 10
+      }
+    }
+  }
+}
+```

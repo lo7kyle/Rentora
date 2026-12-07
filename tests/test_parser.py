@@ -1,0 +1,99 @@
+"""Unit tests for Gemini structured extraction, fallback parser, and Toto weight detection."""
+
+from types import SimpleNamespace
+
+from app.config import Settings
+from app.schemas import LaundryType, ParkingType, ParsedRentalListing, RawListingInput
+from app.services import parser as parser_module
+from app.services.parser import extract_dog_weight_limit_lbs, fallback_parse_listing, parse_listing
+
+
+def test_extract_dog_weight_limit_lbs_detects_caps() -> None:
+    assert extract_dog_weight_limit_lbs("Small dogs under 25 lbs allowed") == 25.0
+    assert extract_dog_weight_limit_lbs(None, "Pets ok, max weight 20 pounds.") == 20.0
+    assert extract_dog_weight_limit_lbs("Dogs welcome with $300 deposit") is None
+
+
+def test_fallback_parser_extracts_south_bay_listing_facts() -> None:
+    raw = RawListingInput(
+        source_url="https://www.zillow.com/homedetails/sample",
+        source_platform="Zillow",
+        raw_text=(
+            "Spacious North San Jose townhome at 2850 N First St, San Jose, CA 95134. "
+            "3 bed / 2.5 bath, 1,650 sqft for $4,250/mo. "
+            "Dog-friendly! Private fenced backyard for your pup, 2-car attached garage, "
+            "and in-unit washer/dryer. Quiet walkable neighborhood near creek trail."
+        ),
+    )
+
+    parsed = fallback_parse_listing(raw)
+
+    assert parsed.city == "North San Jose"
+    assert parsed.state == "CA"
+    assert parsed.zip_code == "95134"
+    assert parsed.price_monthly == 4250.0
+    assert parsed.bedrooms == 3
+    assert parsed.bathrooms == 2.5
+    assert parsed.square_feet == 1650
+    assert parsed.square_feet == 1650
+    assert parsed.dogs_allowed is True
+    assert parsed.has_fenced_yard is True
+    assert parsed.laundry is LaundryType.IN_UNIT
+    assert parsed.parking is ParkingType.GARAGE
+
+
+def test_parse_listing_uses_gemini_when_api_key_present(monkeypatch) -> None:
+    expected = ParsedRentalListing(
+        title="Sunny Santa Clara Home",
+        address="1500 Homestead Rd",
+        city="Santa Clara",
+        state="CA",
+        zip_code="95050",
+        price_monthly=4100.0,
+        bedrooms=3,
+        bathrooms=2.0,
+        square_feet=1500,
+        dogs_allowed=True,
+        dog_restrictions="Dogs up to 35 lbs allowed",
+        has_fenced_yard=True,
+        laundry=LaundryType.IN_UNIT,
+        parking=ParkingType.DRIVEWAY,
+        llm_summary="Well-kept 3bd/2ba home in Santa Clara with fenced yard.",
+        llm_pros=["Fenced yard", "In-unit laundry"],
+        llm_cons_and_red_flags=[],
+    )
+
+    def fake_extract(raw_input, settings):
+        return expected
+
+    monkeypatch.setattr(parser_module, "_extract_with_gemini", fake_extract)
+    cfg = Settings(gemini_api_key="test-fake-key", _env_file=None)
+    raw = RawListingInput(
+        source_url="https://example.com/1",
+        source_platform="HotPads",
+        raw_text="1500 Homestead Rd Santa Clara CA 95050",
+    )
+
+    parsed, mode = parse_listing(raw, settings=cfg)
+
+    assert mode == "gemini"
+    assert parsed == expected
+
+
+def test_parse_listing_falls_back_on_gemini_error(monkeypatch) -> None:
+    def boom(raw_input, settings):
+        raise RuntimeError("Transient API error")
+
+    monkeypatch.setattr(parser_module, "_extract_with_gemini", boom)
+    cfg = Settings(gemini_api_key="test-fake-key", _env_file=None)
+    raw = RawListingInput(
+        source_url="https://example.com/2",
+        source_platform="Zillow",
+        raw_text="2 bed / 2 bath in San Jose, CA 95131 for $3,600/mo. Dogs allowed.",
+    )
+
+    parsed, mode = parse_listing(raw, settings=cfg, allow_fallback=True)
+
+    assert mode == "heuristic_fallback"
+    assert parsed.bedrooms == 2
+    assert parsed.dogs_allowed is True
