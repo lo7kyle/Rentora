@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 import json
 import logging
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from typing import Any, Optional
@@ -36,7 +37,10 @@ LISTINGS_HEADERS = [
     "Title",
     "Address",
     "City",
-    "Rent ($/mo)",
+    "Listed Rent ($/mo)",
+    "Effective Rent ($/mo)",
+    "Move-In Deal",
+    "Deal Reasoning",
     "Beds",
     "Baths",
     "SqFt",
@@ -87,6 +91,9 @@ def _format_listing_row(row: SilverListing) -> list[Any]:
         row.address or "",
         row.city or "",
         round(row.price_monthly, 2),
+        round(row.effective_price_monthly, 2) if row.effective_price_monthly else round(row.price_monthly, 2),
+        row.concession_deal or "",
+        row.deal_reasoning or "",
         row.bedrooms,
         row.bathrooms,
         row.square_feet or "",
@@ -170,16 +177,37 @@ def _sync_via_gspread(
     return True
 
 
+def _find_gsheets_executable() -> Optional[str]:
+    """Locate `gsheets` on PATH or inside Antigravity's plugin bin directory."""
+    on_path = shutil.which("gsheets")
+    if on_path:
+        return on_path
+    home = Path.home()
+    cmd_shim = home / ".gemini" / "antigravity" / "bin" / "gsheets.cmd"
+    if cmd_shim.exists():
+        return str(cmd_shim)
+    bin_dir = home / ".gemini" / "antigravity" / "plugin_data" / "gsheets" / "bin"
+    if bin_dir.exists():
+        for exe in sorted(bin_dir.glob("gsheets-*.exe"), reverse=True):
+            return str(exe)
+    return None
+
+
 def _sync_via_cli(
     sheet_id: str,
     listings_matrix: list[list[Any]],
     apps_matrix: list[list[Any]],
 ) -> bool:
     """Push matrices to Google Sheets using `gsheets mutate batch`."""
+    gsheets_bin = _find_gsheets_executable()
+    if not gsheets_bin:
+        logger.info("gsheets CLI not found on PATH; skipping CLI sync fallback")
+        return False
+
     ops = [
-        {"op": "clear", "range": "Listings!A1:Z500"},
+        {"op": "clear", "range": "Listings!A1:AC1000"},
         {"op": "write", "range": "Listings!A1", "data": listings_matrix},
-        {"op": "clear", "range": "Applications!A1:J500"},
+        {"op": "clear", "range": "Applications!A1:J1000"},
         {"op": "write", "range": "Applications!A1", "data": apps_matrix},
     ]
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tmp:
@@ -188,10 +216,10 @@ def _sync_via_cli(
 
     try:
         proc = subprocess.run(
-            ["gsheets", "mutate", "batch", sheet_id, "-f", tmp_path],
+            [gsheets_bin, "mutate", "batch", sheet_id, "-f", tmp_path],
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=45,
             check=False,
         )
         if proc.returncode == 0:

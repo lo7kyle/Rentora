@@ -30,6 +30,7 @@ from app.schemas import (
 from app.services.ingestor import (
     ingest_raw_listing,
     run_quick_refresh,
+    seed_default_sources,
     silver_model_to_record,
 )
 from app.services.notifications import send_applied_tracking_digest
@@ -59,6 +60,13 @@ async def lifespan(app: FastAPI):
     cfg = get_settings()
     init_db()
     cfg.inbox_path.mkdir(parents=True, exist_ok=True)
+    db_seed = SessionLocal()
+    try:
+        seeded = seed_default_sources(db_seed, only_if_empty=True)
+        if seeded:
+            logger.info("Seeded %s default South Bay rental search sources", seeded)
+    finally:
+        db_seed.close()
 
     bg_task: Optional[asyncio.Task] = None
     if cfg.auto_refresh_interval_minutes > 0:
@@ -346,6 +354,13 @@ def delete_source(source_id: int, db: Session = Depends(get_db)) -> dict[str, bo
     db.delete(row)
     db.commit()
     return {"ok": True}
+
+
+@app.post("/api/v1/sources/seed-defaults", tags=["Sources"])
+def seed_south_bay_defaults(db: Session = Depends(get_db)) -> dict[str, int]:
+    """Add any missing curated South Bay rental sources (Redfin, Craigslist, Zumper, Rent.com, PadMapper, Gmail)."""
+    added = seed_default_sources(db, only_if_empty=False)
+    return {"added": added}
 
 
 @app.post("/api/v1/sheets/sync", tags=["Google Sheets"])

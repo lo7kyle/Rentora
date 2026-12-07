@@ -90,7 +90,29 @@ class ParsedRentalListing(BaseModel):
     )
     price_monthly: float = Field(
         gt=0,
-        description="Monthly rental price in USD",
+        description="Listed monthly rental price in USD before move-in concessions",
+    )
+    concession_deal: Optional[str] = Field(
+        default=None,
+        description=(
+            "Move-in special or rent concession if mentioned (e.g., '1 month free on 12-month lease', "
+            "'6 weeks free', '$1,000 off first month', 'look & lease bonus')"
+        ),
+    )
+    effective_price_monthly: Optional[float] = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Net effective monthly rent in USD after amortizing any move-in concession "
+            "across a 12-month lease (null if no deal is offered)"
+        ),
+    )
+    deal_reasoning: Optional[str] = Field(
+        default=None,
+        description=(
+            "Step-by-step math and reasoning explaining how the move-in deal lowers the "
+            "effective monthly rent and affects budget eligibility"
+        ),
     )
     bedrooms: int = Field(ge=0, description="Number of bedrooms")
     bathrooms: float = Field(gt=0, description="Number of bathrooms")

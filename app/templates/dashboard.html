@@ -107,7 +107,12 @@
     <!-- Automated Sources & 1-Click Bookmarklet -->
     <section class="grid md:grid-cols-2 gap-4">
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-        <h2 class="text-sm font-semibold text-white">Automated Refresh Sources</h2>
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold text-white">Automated Refresh Sources</h2>
+          <button onclick="seedDefaultSources()" class="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300">
+            Load South Bay Defaults
+          </button>
+        </div>
         <form onsubmit="addSource(event)" class="grid grid-cols-2 gap-2 text-sm">
           <input id="srcName" required placeholder="Source Name (e.g. North SJ Zillow)" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 col-span-2" />
           <select id="srcType" class="bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5">
@@ -233,6 +238,13 @@
         const statusOpts = STATUS_OPTIONS.map(st => `<option value="${st}" ${item.application_status === st ? "selected" : ""}>${st}</option>`).join("");
         const urlLinks = item.source_urls.map((u, idx) => `<a href="${escapeHtml(u)}" target="_blank" class="text-sky-400 hover:underline text-xs">${escapeHtml(item.source_platforms[idx] || "Source")} &#8599;</a>`).join(" · ");
 
+        const dealBadge = p.concession_deal
+          ? `<span class="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-xs font-semibold">DEAL: ${escapeHtml(p.concession_deal)}</span>`
+          : "";
+        const priceDisplay = p.effective_price_monthly && p.effective_price_monthly < p.price_monthly
+          ? `<span class="line-through text-slate-500">$${Number(p.price_monthly).toLocaleString()}</span> <strong class="text-emerald-300">$${Number(p.effective_price_monthly).toLocaleString(undefined, {maximumFractionDigits: 0})}/mo net</strong>`
+          : `<strong class="text-slate-200">$${Number(p.price_monthly).toLocaleString()}/mo</strong>`;
+
         return `
           <div class="border border-slate-800 bg-slate-950/70 rounded-xl p-4 space-y-3">
             <div class="flex flex-wrap items-start justify-between gap-3">
@@ -241,10 +253,11 @@
                   <h3 class="font-semibold text-white">${escapeHtml(p.title)}</h3>
                   ${badge}
                   ${appBadge}
+                  ${dealBadge}
                 </div>
                 <div class="text-xs text-slate-400 mt-1">
                   ${escapeHtml(p.address || "Address N/A")} · ${escapeHtml(p.city || "South Bay")} ${escapeHtml(p.zip_code || "")}
-                  · <strong class="text-slate-200">$${Number(p.price_monthly).toLocaleString()}/mo</strong>
+                  · ${priceDisplay}
                   · ${p.bedrooms}bd / ${p.bathrooms}ba
                   ${p.square_feet ? `· ${p.square_feet} sqft ($${s.price_per_sqft ?? "-"}/sqft)` : ""}
                 </div>
@@ -256,6 +269,7 @@
             </div>
 
             <p class="text-xs text-slate-300">${escapeHtml(p.llm_summary)}</p>
+            ${p.deal_reasoning ? `<div class="text-xs rounded-lg bg-indigo-950/40 border border-indigo-800/50 px-3 py-2 text-indigo-200"><strong>Deal Reasoning:</strong> ${escapeHtml(p.deal_reasoning)}</div>` : ""}
 
             <div class="flex flex-wrap gap-2 text-[11px]">
               <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300">Toto (22lb): ${p.dogs_allowed && s.toto_eligible ? "OK" : "NO"}</span>
@@ -405,6 +419,13 @@
 
     async function deleteSource(id) {
       await fetch(`/api/v1/sources/${id}`, { method: "DELETE" });
+      await loadSources();
+    }
+
+    async function seedDefaultSources() {
+      const res = await fetch("/api/v1/sources/seed-defaults", { method: "POST" });
+      const data = await res.json();
+      showToast(`Added ${data.added} curated South Bay rental source(s).`);
       await loadSources();
     }
 

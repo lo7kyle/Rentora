@@ -20,7 +20,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from app.config import get_settings
 from app.db.database import SessionLocal, init_db
-from app.services.ingestor import run_quick_refresh
+from app.services.ingestor import run_quick_refresh, seed_default_sources
 
 
 async def _run() -> int:
@@ -29,6 +29,7 @@ async def _run() -> int:
     cfg.inbox_path.mkdir(parents=True, exist_ok=True)
     db = SessionLocal()
     try:
+        seed_default_sources(db, only_if_empty=True)
         summary = await run_quick_refresh(db, settings=cfg)
         print(json.dumps(summary.model_dump(mode="json"), indent=2))
         return 0

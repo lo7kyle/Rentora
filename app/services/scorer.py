@@ -60,6 +60,16 @@ class ScoredRentalListing:
         if self.is_eligible:
             self._calculate_weighted_score()
 
+    @property
+    def active_monthly_cost(self) -> float:
+        """Return net effective monthly rent when a concession lowers it, else base rent."""
+        if (
+            self.listing.effective_price_monthly is not None
+            and self.listing.effective_price_monthly > 0
+        ):
+            return min(self.listing.price_monthly, self.listing.effective_price_monthly)
+        return self.listing.price_monthly
+
     def _evaluate_hard_filters(self) -> None:
         """Enforce non-negotiable household criteria."""
         # Hard Filter 1: Dog friendliness & Toto's 22-lb weight threshold
@@ -94,12 +104,21 @@ class ScoredRentalListing:
                 f"(Min required: {self.settings.min_bathrooms})"
             )
 
-        # Hard Filter 3: Monthly rent budget cap ($4,800/mo)
-        if self.listing.price_monthly > self.settings.max_monthly_rent:
+        # Hard Filter 3: Monthly rent budget cap ($4,800/mo), factoring in verified deals
+        effective_cost = self.active_monthly_cost
+        if effective_cost > self.settings.max_monthly_rent:
             self.is_eligible = False
             self.rejection_reasons.append(
-                f"Rent ${self.listing.price_monthly:,.0f}/mo exceeds "
+                f"Rent ${effective_cost:,.0f}/mo exceeds "
                 f"${self.settings.max_monthly_rent:,.0f}/mo budget"
+            )
+        elif (
+            self.listing.price_monthly > self.settings.max_monthly_rent
+            and effective_cost <= self.settings.max_monthly_rent
+        ):
+            self.warnings.append(
+                f"Qualifies via move-in deal: base ${self.listing.price_monthly:,.0f}/mo "
+                f"drops to ${effective_cost:,.2f}/mo net effective ({self.listing.concession_deal})."
             )
 
         # Target region advisory warning if outside South Bay list
@@ -111,16 +130,10 @@ class ScoredRentalListing:
                 )
 
     def _calculate_price_efficiency_points(self) -> int:
-        """Inverse linear normalization against neighborhood $/sqft baseline or rent cap.
-
-        - If square footage is known: compares `price_per_sqft` against
-          `settings.baseline_price_per_sqft` ($2.85/sqft in North San Jose/Santa Clara).
-          Lower $/sqft yields up to +15 points; much higher yields down to -10 points.
-        - If square footage is missing: linearly rewards rent headroom below the
-          $4,800/mo budget ceiling (0 to +10 points).
-        """
+        """Inverse linear normalization against neighborhood $/sqft baseline or rent cap."""
+        active_cost = self.active_monthly_cost
         if self.listing.square_feet and self.listing.square_feet > 0:
-            ppsf = self.listing.price_monthly / self.listing.square_feet
+            ppsf = active_cost / self.listing.square_feet
             self.price_per_sqft = round(ppsf, 2)
             baseline = self.settings.baseline_price_per_sqft
             # Inverse linear scale: 25% cheaper -> +15, at baseline -> 0, 25% pricier -> -10
@@ -129,7 +142,7 @@ class ScoredRentalListing:
             return max(-10, min(15, scaled))
 
         # Rent headroom fallback when sqft isn't published
-        headroom = (self.settings.max_monthly_rent - self.listing.price_monthly) / self.settings.max_monthly_rent
+        headroom = (self.settings.max_monthly_rent - active_cost) / self.settings.max_monthly_rent
         return max(0, min(10, round(headroom * 25)))
 
     def _calculate_weighted_score(self) -> None:
@@ -158,6 +171,15 @@ class ScoredRentalListing:
 
         # Rent & Price/SqFt inverse linear normalization
         breakdown["rent_efficiency_score"] = self._calculate_price_efficiency_points()
+
+        # Bonus: Verified move-in deal / concession lowering effective monthly rent
+        if (
+            self.listing.effective_price_monthly is not None
+            and self.listing.effective_price_monthly < self.listing.price_monthly
+        ):
+            breakdown["move_in_deal_bonus"] = 5
+        else:
+            breakdown["move_in_deal_bonus"] = 0
 
         # Geospatial: North San Jose / Micron Proximity & Walkable Park Check
         micron_bonus = 0

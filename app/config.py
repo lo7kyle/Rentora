@@ -37,8 +37,8 @@ class Settings(BaseSettings):
         description="Google Gemini API key for zero-temperature structured extraction",
     )
     gemini_model: str = Field(
-        default="gemini-2.5-flash",
-        description="Gemini model identifier supporting JSON response_schema",
+        default="gemini-3.5-flash-lite",
+        description="Gemini model identifier supporting JSON response_json_schema",
     )
 
     # --- Local SQLite / SQLAlchemy Persistence ---

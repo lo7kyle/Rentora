@@ -29,7 +29,8 @@ Automated rental ingestion, structured LLM extraction, cross-platform deduplicat
 │ SILVER LAYER: Core Processing (FastAPI + Gemini + OpenStreetMap)   │
 │                                                                    │
 │  1. Structured Extraction (`app/services/parser.py`)               │
-│     - Gemini API (`temperature=0.0`, `response_schema`)            │
+│     - Gemini API (`temperature=0.0`, `response_json_schema`)       │
+│     - Concession deal math ("1 month free" -> net effective rent)  │
 │     - Deterministic fallback parser when offline/no API key        │
 │  2. Geospatial Park & Micron Check (`app/services/geo.py`)         │
 │     - Free OSM Nominatim + Overpass API (parks <=1.5mi / <5min)    │
@@ -55,9 +56,10 @@ Automated rental ingestion, structured LLM extraction, cross-platform deduplicat
 
 - **Deterministic Data Contracts (`app/schemas.py`):** Strict Pydantic v2 models (`RawListingInput`, `ParsedRentalListing`, `ListingRecord`) with field descriptions that guide zero-shot Gemini extraction.
 - **Toto & Household Rubric (`app/services/scorer.py`):**
-  - **Hard Filters:** Dogs must be allowed, detected weight limits must fit **22 lbs** (`TOTO_WEIGHT_LBS`), **$\ge 2$ beds / $\ge 2.0$ baths**, and **$\le \$4,800$/mo**.
-  - **Weighted Bonuses:** 3bd/2+ba (`+15`), Private Fenced Yard (`+20`), Garage/Driveway (`+10`), In-Unit Laundry (`+10`), Inverse-Linear Rent/SqFt Scale (`-10` to `+15`), Micron North San Jose Proximity (`+5` to `+10`), and Walkable/Short-Drive Park Verification (`+10` or `-10` safety red flag).
-- **Cross-Platform Entity Resolution (`app/services/deduplicator.py`):** Merges duplicate Zillow / HotPads / Facebook Marketplace / Apartments.com listings (e.g., `123 North Main Street` vs `123 N. Main St.`) while tracking multi-platform URLs and price history.
+  - **Hard Filters:** Dogs must be allowed, detected weight limits must fit **22 lbs** (`TOTO_WEIGHT_LBS`), **$\ge 2$ beds / $\ge 2.0$ baths**, and **net effective rent $\le \$4,800$/mo**.
+  - **Move-In Deal & Concession Math (`app/services/parser.py`):** Detects specials like `"1 month free"`, `"6 weeks free"`, or `"$1,500 off"`, computes amortized net effective monthly rent over the lease term, evaluates budget eligibility on effective rent, awards `+5` deal bonus, and records step-by-step `deal_reasoning`.
+  - **Weighted Bonuses:** 3bd/2+ba (`+15`), Private Fenced Yard (`+20`), Garage/Driveway (`+10`), In-Unit Laundry (`+10`), Inverse-Linear Rent/SqFt Scale (`-10` to `+15`), Move-In Deal (`+5`), Micron North San Jose Proximity (`+5` to `+10`), and Walkable/Short-Drive Park Verification (`+10` or `-10` safety red flag).
+- **Multi-Site South Bay Aggregation & Deduplication (`app/services/ingestor.py`, `app/services/deduplicator.py`):** Pre-seeded South Bay sources across **Craigslist, Zumper, Redfin, Rent.com, PadMapper**, plus **Gmail Alerts** (Zillow, Apartments.com, HotPads, Trulia, Realtor.com, FB Marketplace) and 1-click bookmarklet capture. Merges cross-platform duplicates (e.g., `123 North Main Street` vs `123 N. Main St.`) while tracking multi-platform URLs and price history.
 - **Quick Refresh Pull & Auto-Ingestion (`app/services/ingestor.py`):** Press **Quick Refresh Pull** in the Web UI or run `scripts/quick_refresh.py` / `.\refresh.ps1` to pull Gmail alert emails, saved search URLs/feeds, and `./data/inbox` files automatically.
 - **Application Tracking & Notifications (`app/services/notifications.py`):** Track listing statuses (`NEW`, `INTERESTED`, `TOURED`, `APPLIED`, `WAITLISTED`, `REJECTED`, `ARCHIVED`) and get dashboard + email alerts (`lo7kyle@gmail.com`) for new high-scoring matches and price drops or re-appearances of listings you already applied for.
 

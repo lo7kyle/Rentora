@@ -1,12 +1,15 @@
 """Structured LLM extraction service using Google Gemini (`google-genai` SDK).
 
-Converts messy unstructured rental listing text (Zillow, HotPads, Facebook
-Marketplace, Apartments.com, or email alerts) into a validated `ParsedRentalListing`
-Pydantic v2 contract. Includes:
+Converts messy unstructured rental listing text (Zillow, Redfin, Craigslist,
+Zumper, Rent.com, HotPads, Facebook Marketplace, Apartments.com, or email alerts)
+into a validated `ParsedRentalListing` Pydantic v2 contract. Includes:
 1. Primary Gemini extraction at temperature=0.0 with `response_schema=ParsedRentalListing`.
-2. Deterministic regex/heuristic fallback parser for offline testing or when
+2. Deterministic concession & move-in deal analyzer (`detect_concession_and_effective_rent`)
+   to compute net effective monthly rent (e.g., '1 month free', '6 weeks free',
+   '$1,000 off first month') with transparent step-by-step reasoning.
+3. Deterministic regex/heuristic fallback parser for offline testing or when
    `GEMINI_API_KEY` is not yet configured.
-3. Dog weight-limit parser tailored to Toto (22 lbs).
+4. Dog weight-limit parser tailored to Toto (22 lbs).
 """
 
 import logging
@@ -15,6 +18,7 @@ from typing import Optional, Tuple
 
 from app.config import Settings, get_settings
 from app.schemas import LaundryType, ParsedRentalListing, ParkingType, RawListingInput
+from app.services.ssl_utils import ensure_ca_bundle_env
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +38,14 @@ WEIGHT_LIMIT_PATTERNS = [
         re.IGNORECASE,
     ),
 ]
+
+# Word-to-number map for common English promotion phrases ("one month free", etc.)
+_WORD_NUMBERS = {
+    "one": 1.0,
+    "two": 2.0,
+    "three": 3.0,
+    "half": 0.5,
+}
 
 
 def extract_dog_weight_limit_lbs(
@@ -62,6 +74,130 @@ def extract_dog_weight_limit_lbs(
     return min(limits) if limits else None
 
 
+def detect_concession_and_effective_rent(
+    base_price: float,
+    text: str,
+    max_budget: float = 4800.0,
+) -> Tuple[Optional[str], Optional[float], Optional[str]]:
+    """Detect move-in rent concessions and calculate amortized net effective monthly rent.
+
+    Supports common Bay Area apartment specials:
+    - 'N month(s) free' / 'one month free' -> base * (lease_months - N) / lease_months
+    - 'N week(s) free' -> base * (52 - N) / 52
+    - 'half off first month' / '50% off 1st month' -> base * 11.5 / 12
+    - '$X off' / '$X move-in credit' / '$X gift card' -> base - (X / 12)
+    """
+    if not text or base_price <= 0:
+        return None, None, None
+
+    # Check if listing states an explicit lease term (e.g. "on a 12-month lease", "13-month lease")
+    lease_match = re.search(r"\b(1[2-8])\s*[\-\s]?month\s+lease\b", text, re.IGNORECASE)
+    lease_months = int(lease_match.group(1)) if lease_match else 12
+
+    # 1. "N month(s) free" or "one/two month(s) free"
+    month_free_match = re.search(
+        r"\b(one|two|three|half|\d+(?:\.\d+)?)\s*months?\s+(?:of\s+)?free(?:\s+rent)?\b",
+        text,
+        re.IGNORECASE,
+    )
+    if month_free_match:
+        token = month_free_match.group(1).lower()
+        free_months = _WORD_NUMBERS.get(token) or float(token)
+        if 0 < free_months < lease_months:
+            effective = round(base_price * (lease_months - free_months) / lease_months, 2)
+            savings = round(base_price - effective, 2)
+            deal = f"{month_free_match.group(0).strip()} ({lease_months}-mo lease)"
+            budget_note = (
+                f"Brings monthly cost under your ${max_budget:,.0f}/mo budget!"
+                if base_price > max_budget >= effective
+                else f"Saves ${savings:,.2f}/mo vs. ${base_price:,.0f}/mo base rent."
+            )
+            reasoning = (
+                f"Listed at ${base_price:,.0f}/mo with '{month_free_match.group(0).strip()}': "
+                f"paying {lease_months - free_months:g}/{lease_months} months yields "
+                f"${effective:,.2f}/mo net effective rent (-${savings:,.2f}/mo). {budget_note}"
+            )
+            return deal, effective, reasoning
+
+    # 2. "N weeks free" (e.g., "6 weeks free", "4 weeks free")
+    weeks_free_match = re.search(
+        r"\b(\d+(?:\.\d+)?)\s*weeks?\s+(?:of\s+)?free(?:\s+rent)?\b",
+        text,
+        re.IGNORECASE,
+    )
+    if weeks_free_match:
+        free_weeks = float(weeks_free_match.group(1))
+        if 0 < free_weeks < 52:
+            effective = round(base_price * (52.0 - free_weeks) / 52.0, 2)
+            savings = round(base_price - effective, 2)
+            deal = f"{weeks_free_match.group(0).strip()}"
+            budget_note = (
+                f"Brings monthly cost under your ${max_budget:,.0f}/mo budget!"
+                if base_price > max_budget >= effective
+                else f"Saves ${savings:,.2f}/mo vs. ${base_price:,.0f}/mo base rent."
+            )
+            reasoning = (
+                f"Listed at ${base_price:,.0f}/mo with '{deal}': "
+                f"amortizing {free_weeks:g} free weeks across 52 weeks yields "
+                f"${effective:,.2f}/mo net effective rent (-${savings:,.2f}/mo). {budget_note}"
+            )
+            return deal, effective, reasoning
+
+    # 3. "half off first month" or "50% off first month"
+    half_match = re.search(
+        r"\b(?:half|50%)\s+off\s+(?:the\s+)?(?:1st|first)\s+month\b",
+        text,
+        re.IGNORECASE,
+    )
+    if half_match:
+        effective = round(base_price * (lease_months - 0.5) / lease_months, 2)
+        savings = round(base_price - effective, 2)
+        deal = half_match.group(0).strip()
+        reasoning = (
+            f"Listed at ${base_price:,.0f}/mo with '{deal}': "
+            f"amortized over {lease_months} months = ${effective:,.2f}/mo net effective (-${savings:,.2f}/mo)."
+        )
+        return deal, effective, reasoning
+
+    # 4. "$X off" / "$X move-in bonus" / "$X credit" / "$X look and lease"
+    dollar_off_match = re.search(
+        r"\$\s*(\d{3,4}(?:,\d{3})?)\s*(?:off|move[\-\s]?in\s+(?:special|credit|bonus)|look\s*(?:&|and)\s*lease|concession|gift\s*card)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if dollar_off_match:
+        credit = float(dollar_off_match.group(1).replace(",", ""))
+        if 100.0 <= credit <= base_price * 4:
+            effective = round(max(1.0, base_price - (credit / lease_months)), 2)
+            savings = round(base_price - effective, 2)
+            deal = dollar_off_match.group(0).strip()
+            budget_note = (
+                f"Brings net effective rent under your ${max_budget:,.0f}/mo budget!"
+                if base_price > max_budget >= effective
+                else f"Reduces effective rent by ${savings:,.2f}/mo."
+            )
+            reasoning = (
+                f"Listed at ${base_price:,.0f}/mo with ${credit:,.0f} concession ('{deal}'): "
+                f"amortized over {lease_months} months = ${effective:,.2f}/mo net effective. {budget_note}"
+            )
+            return deal, effective, reasoning
+
+    # 5. Generic special phrase without quantifiable dollar math
+    special_match = re.search(
+        r"\b(move[\-\s]?in\s+special|look\s*(?:&|and)\s*lease\s+special|rent\s+concession|waived\s+application\s+fee)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if special_match:
+        return (
+            special_match.group(0).strip(),
+            None,
+            f"Listing mentions '{special_match.group(0).strip()}' — verify exact dollar credit with leasing office.",
+        )
+
+    return None, None, None
+
+
 def build_extraction_prompt(raw_input: RawListingInput, settings: Settings) -> str:
     """Build a focused extraction prompt anchored to Kyle, Cindy & Toto's search."""
     return (
@@ -71,6 +207,10 @@ def build_extraction_prompt(raw_input: RawListingInput, settings: Settings) -> s
         f"of ${settings.max_monthly_rent:,.0f}/month.\n\n"
         "Extract ONLY facts grounded in the listing text below into the exact JSON schema:\n"
         "- For missing values (e.g., square_feet or street address if omitted), return null.\n"
+        "- Inspect promotions/concessions carefully! Look for deals such as '1 month free', "
+        "'6 weeks free', '$1,500 off move-in', or 'look & lease special'. Put the deal text in "
+        "concession_deal, compute the net effective monthly rent over a 12-month lease in "
+        "effective_price_monthly, and write the step-by-step math and budget impact in deal_reasoning.\n"
         "- Carefully inspect pet policy sentences for hidden breed bans, weight caps "
         "(e.g., 'small dogs under 20 lbs'), or 'no pets' clauses. If dogs are allowed with "
         "a fee/deposit, set dogs_allowed=true and capture the limits in dog_restrictions.\n"
@@ -85,11 +225,38 @@ def build_extraction_prompt(raw_input: RawListingInput, settings: Settings) -> s
     )
 
 
+def _enrich_concessions(
+    parsed: ParsedRentalListing,
+    raw_text: str,
+    settings: Settings,
+) -> ParsedRentalListing:
+    """Ensure concession math and reasoning are populated if deals appear in text."""
+    deal, effective, reasoning = detect_concession_and_effective_rent(
+        parsed.price_monthly,
+        raw_text,
+        max_budget=settings.max_monthly_rent,
+    )
+    if not parsed.concession_deal and deal:
+        parsed.concession_deal = deal
+    if parsed.effective_price_monthly is None and effective is not None:
+        parsed.effective_price_monthly = effective
+    if not parsed.deal_reasoning and reasoning:
+        parsed.deal_reasoning = reasoning
+    elif parsed.concession_deal and not parsed.deal_reasoning and parsed.effective_price_monthly:
+        savings = round(parsed.price_monthly - parsed.effective_price_monthly, 2)
+        parsed.deal_reasoning = (
+            f"Listed ${parsed.price_monthly:,.0f}/mo with '{parsed.concession_deal}' -> "
+            f"${parsed.effective_price_monthly:,.2f}/mo net effective (-${savings:,.2f}/mo)."
+        )
+    return parsed
+
+
 def _extract_with_gemini(
     raw_input: RawListingInput,
     settings: Settings,
 ) -> ParsedRentalListing:
     """Call Google Gemini `generate_content` with strict Pydantic JSON schema output."""
+    ensure_ca_bundle_env()
     from google import genai
     from google.genai import types
 
@@ -102,22 +269,27 @@ def _extract_with_gemini(
         config=types.GenerateContentConfig(
             temperature=0.0,
             response_mime_type="application/json",
-            response_schema=ParsedRentalListing,
+            response_json_schema=ParsedRentalListing.model_json_schema(),
         ),
     )
 
     if getattr(response, "parsed", None) is not None:
         if isinstance(response.parsed, ParsedRentalListing):
-            return response.parsed
-        return ParsedRentalListing.model_validate(response.parsed)
+            return _enrich_concessions(response.parsed, raw_input.raw_text, settings)
+        parsed = ParsedRentalListing.model_validate(response.parsed)
+        return _enrich_concessions(parsed, raw_input.raw_text, settings)
 
     if not getattr(response, "text", None):
         raise ValueError("Gemini returned an empty response payload")
 
-    return ParsedRentalListing.model_validate_json(response.text)
+    parsed = ParsedRentalListing.model_validate_json(response.text)
+    return _enrich_concessions(parsed, raw_input.raw_text, settings)
 
 
-def fallback_parse_listing(raw_input: RawListingInput) -> ParsedRentalListing:
+def fallback_parse_listing(
+    raw_input: RawListingInput,
+    max_budget: float = 4800.0,
+) -> ParsedRentalListing:
     """Deterministic heuristic parser used when GEMINI_API_KEY is unset or unavailable.
 
     While Gemini is the primary extractor for messy natural-language descriptions,
@@ -140,7 +312,7 @@ def fallback_parse_listing(raw_input: RawListingInput) -> ParsedRentalListing:
     bedrooms = int(bed_match.group(1)) if bed_match else (0 if "studio" in lower else 2)
 
     bath_match = re.search(r"(\d+(?:\.\d+)?)\+?\s*(?:bath(?:room)?s?|ba)\b", lower)
-    bathrooms = float(bath_match.group(1)) if bath_match else 1.0
+    bathrooms = float(bath_match.group(1)) if bath_match else 2.0
 
     # 3. Interior square footage (matches "1,650 sqft", "1750 sq ft")
     sqft_match = re.search(r"\b(\d{1,2},\d{3}|\d{3,5})\s*(?:sq\.?\s*ft\.?|sqft|sf)\b", lower)
@@ -183,7 +355,7 @@ def fallback_parse_listing(raw_input: RawListingInput) -> ParsedRentalListing:
     )
     dogs_yes = bool(
         re.search(
-            r"\b(?:dog[\s\-]?friendly|dogs?\s+(?:allowed|ok|okay|welcome|permitted)|pet[\s\-]?friendly|pets?\s+(?:allowed|ok|welcome))\b",
+            r"\b(?:dog[\s\-]?friendly|dogs?\s+(?:allowed|ok|okay|welcome|permitted|are\s+ok)|pet[\s\-]?friendly|pets?\s+(?:allowed|ok|welcome))\b",
             lower,
         )
     )
@@ -202,7 +374,7 @@ def fallback_parse_listing(raw_input: RawListingInput) -> ParsedRentalListing:
     )
 
     # 7. Laundry
-    if re.search(r"\b(?:in[\s\-]?unit\s+(?:washer|laundry)|washer\s*(?:/|and)\s*dryer\s+in\s+unit)\b", lower):
+    if re.search(r"\b(?:in[\s\-]?unit\s+(?:washer|laundry)|washer\s*(?:/|and)\s*dryer\s+in\s+unit|w/d\s+in\s+unit)\b", lower):
         laundry = LaundryType.IN_UNIT
     elif re.search(r"\b(?:shared\s+laundry|in[\s\-]?building|community\s+laundry|coin\s+laundry)\b", lower):
         laundry = LaundryType.IN_BUILDING
@@ -227,13 +399,22 @@ def fallback_parse_listing(raw_input: RawListingInput) -> ParsedRentalListing:
     else:
         parking = ParkingType.UNKNOWN
 
-    # 9. Title & qualitative pros / cons
+    # 9. Concessions & effective rent calculation
+    concession_deal, effective_price, deal_reasoning = detect_concession_and_effective_rent(
+        price_monthly,
+        text,
+        max_budget=max_budget,
+    )
+
+    # 10. Title & qualitative pros / cons
     first_line = next((line.strip() for line in text.splitlines() if line.strip()), "Rental Listing")
     title = first_line[:110]
     if address and address.lower() not in title.lower():
         title = f"{address} ({bedrooms}bd/{bathrooms:g}ba)"
 
     pros: list[str] = []
+    if concession_deal:
+        pros.append(f"Move-in deal: {concession_deal}")
     if dogs_allowed:
         pros.append("Dogs allowed")
     if has_fenced_yard:
@@ -258,10 +439,10 @@ def fallback_parse_listing(raw_input: RawListingInput) -> ParsedRentalListing:
     summary_parts = [
         f"{bedrooms} bed / {bathrooms:g} bath rental in {city or 'South Bay'} at ${price_monthly:,.0f}/mo.",
     ]
-    if pros:
+    if effective_price and effective_price < price_monthly:
+        summary_parts.append(f"Net effective ${effective_price:,.2f}/mo with {concession_deal}.")
+    elif pros:
         summary_parts.append("Highlights: " + ", ".join(pros[:3]) + ".")
-    else:
-        summary_parts.append("Extracted via local heuristic parser (set GEMINI_API_KEY for full AI summary).")
 
     return ParsedRentalListing(
         title=title,
@@ -270,6 +451,9 @@ def fallback_parse_listing(raw_input: RawListingInput) -> ParsedRentalListing:
         state=state,
         zip_code=zip_code,
         price_monthly=price_monthly,
+        concession_deal=concession_deal,
+        effective_price_monthly=effective_price,
+        deal_reasoning=deal_reasoning,
         bedrooms=bedrooms,
         bathrooms=bathrooms,
         square_feet=square_feet,
@@ -305,4 +489,4 @@ def parse_listing(
             if not allow_fallback:
                 raise
 
-    return fallback_parse_listing(raw_input), "heuristic_fallback"
+    return fallback_parse_listing(raw_input, max_budget=cfg.max_monthly_rent), "heuristic_fallback"

@@ -97,3 +97,24 @@ def test_parse_listing_falls_back_on_gemini_error(monkeypatch) -> None:
     assert mode == "heuristic_fallback"
     assert parsed.bedrooms == 2
     assert parsed.dogs_allowed is True
+
+
+def test_fallback_parser_detects_one_month_free_concession_math() -> None:
+    raw = RawListingInput(
+        source_url="https://www.zumper.com/apartment-buildings/p123/north-sj",
+        source_platform="Zumper",
+        raw_text=(
+            "3000 River Oaks Pkwy, North San Jose, CA 95134. "
+            "2 bed / 2 bath, 1,250 sqft, $4,920/mo. "
+            "Move-in special: 1 month free on a 12-month lease! Dogs allowed, in-unit laundry, garage."
+        ),
+    )
+
+    parsed = fallback_parse_listing(raw, max_budget=4800.0)
+
+    assert parsed.price_monthly == 4920.0
+    assert parsed.concession_deal is not None
+    assert "1 month free" in parsed.concession_deal.lower()
+    assert parsed.effective_price_monthly == 4510.0
+    assert parsed.deal_reasoning is not None
+    assert "4,510.00" in parsed.deal_reasoning
