@@ -30,6 +30,7 @@ from app.schemas import (
     SavedSearchSourceOut,
     SearchPreferencesSchema,
 )
+from app.services.deduplicator import deduplicate_existing_listings
 from app.services.geo import geocode_location
 from app.services.ingestor import (
     ingest_raw_listing,
@@ -261,6 +262,18 @@ def list_listings(
         SilverListing.updated_at.desc(),
     ).all()
     return [silver_model_to_record(row) for row in rows]
+
+
+@app.post("/api/v1/listings/deduplicate", tags=["Listings"])
+def run_existing_deduplication(
+    db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, int]:
+    """Merge any cross-platform duplicate rows currently stored in SQLite."""
+    merged = deduplicate_existing_listings(db, settings=cfg)
+    if merged and cfg.auto_sync_sheets:
+        sync_listings_to_sheet(db, settings=cfg)
+    return {"duplicates_merged": merged}
 
 
 @app.get("/api/v1/listings/{listing_id}", response_model=ListingRecord, tags=["Listings"])
