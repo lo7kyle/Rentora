@@ -209,6 +209,7 @@ async def update_search_preferences(
     row.home_types_json = json.dumps(payload.home_types)
     row.enabled_platforms_json = json.dumps(payload.enabled_platforms)
     row.schedule_cooldown_minutes = payload.schedule_cooldown_minutes
+    row.max_listings_per_source = payload.max_listings_per_source
     db.commit()
     db.refresh(row)
     return preferences_to_schema(row)

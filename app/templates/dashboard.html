@@ -323,7 +323,7 @@
         </div>
 
         <!-- Location, Radius & Scoring Thresholds -->
-        <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
+        <div class="grid grid-cols-2 md:grid-cols-7 gap-3 text-xs">
           <div class="col-span-2">
             <label class="block font-semibold text-slate-600 mb-1">Target City or ZIP Code</label>
             <input id="prefLocation" type="text" placeholder="e.g. North San Jose, CA or 95134" class="w-full bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white outline-none rounded-xl px-3 py-2 text-slate-900" />
@@ -346,6 +346,15 @@
           <div>
             <label class="block font-semibold text-slate-600 mb-1">Toto Weight (lbs)</label>
             <input id="prefTotoWeight" type="number" min="1" max="150" value="22" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Listings / Source</label>
+            <select id="prefMaxPerSource" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-slate-900 font-medium">
+              <option value="4">4 (Fast)</option>
+              <option value="8" selected>8 (Balanced)</option>
+              <option value="15">15 (Deep)</option>
+              <option value="25">25 (Max)</option>
+            </select>
           </div>
         </div>
 
@@ -829,6 +838,7 @@
       document.getElementById("prefMinBeds").value = currentPrefs.min_bedrooms ?? 2;
       document.getElementById("prefMinBaths").value = currentPrefs.min_bathrooms ?? 2.0;
       document.getElementById("prefTotoWeight").value = currentPrefs.toto_weight_lbs ?? 22;
+      document.getElementById("prefMaxPerSource").value = String(currentPrefs.max_listings_per_source || 8);
 
       document.getElementById("headerLocationBadge").textContent = `${currentPrefs.location_query} · ${currentPrefs.radius_miles} mi`;
       document.getElementById("headerCriteriaSummary").textContent =
@@ -850,6 +860,7 @@
         home_types: getCheckedValues(".scrape-ht-cb"),
         enabled_platforms: getCheckedValues(".scrape-plat-cb"),
         schedule_cooldown_minutes: currentPrefs?.schedule_cooldown_minutes || 60,
+        max_listings_per_source: parseInt(document.getElementById("prefMaxPerSource").value, 10) || 8,
       };
       const res = await fetch("/api/v1/preferences", {
         method: "PUT",

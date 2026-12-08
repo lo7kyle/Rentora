@@ -65,6 +65,14 @@ def init_db(target_engine=None) -> None:
                         text(f"ALTER TABLE silver_listings ADD COLUMN {col_name} {col_type}")
                     )
 
+    if "search_preferences" in inspector.get_table_names():
+        pref_cols = {col["name"] for col in inspector.get_columns("search_preferences")}
+        if "max_listings_per_source" not in pref_cols:
+            with active_engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE search_preferences ADD COLUMN max_listings_per_source INTEGER DEFAULT 8")
+                )
+
 
 def get_db() -> Generator[Session, None, None]:
     """FastAPI dependency yielding a scoped database session."""

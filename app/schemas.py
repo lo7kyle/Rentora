@@ -409,6 +409,12 @@ class SearchPreferencesSchema(BaseModel):
         le=1440,
         description="Skip scheduled runs if another refresh ran within this many minutes",
     )
+    max_listings_per_source: int = Field(
+        default=8,
+        ge=1,
+        le=50,
+        description="Maximum unseen listings to fetch per website on each refresh pull",
+    )
     last_refresh_at: Optional[datetime] = None
 
 
@@ -429,6 +435,12 @@ class RefreshPullRequest(BaseModel):
     platforms: Optional[list[str]] = Field(
         default=None,
         description="Optional subset of platform names to scrape on this run",
+    )
+    max_listings_per_source: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=50,
+        description="Override how many unseen listings to fetch per source on this pull",
     )
     force: bool = Field(
         default=False,

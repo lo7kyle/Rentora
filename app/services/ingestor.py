@@ -1247,7 +1247,7 @@ async def run_quick_refresh(
                             db,
                             client,
                             raw_cands,
-                            max_fetches=MAX_DETAIL_FETCHES_PER_SOURCE,
+                            max_fetches=req.max_listings_per_source or prefs.max_listings_per_source or MAX_DETAIL_FETCHES_PER_SOURCE,
                         )
 
                 if db_row is not None:
