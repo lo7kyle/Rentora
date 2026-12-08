@@ -114,5 +114,53 @@ def test_find_duplicate_listing_respects_bedroom_guard() -> None:
         incoming_3bd,
         "https://apartments.com/river-oaks-3bd",
         settings=cfg,
+        source_platform="Apartments.com",
     )
     assert match is None
+
+
+def test_find_duplicate_listing_merges_cross_platform_same_address_even_if_beds_differ() -> None:
+    """E.g. Rent.com says 3bd while Redfin says 2bd for the exact same house (552 Mill River Ln)."""
+    db = _make_session()
+    existing = SilverListing(
+        canonical_key="552 mill river ln|95134|3b|2ba",
+        normalized_address=normalize_address("552 Mill River Ln"),
+        title="552 Mill River Ln",
+        address="552 Mill River Ln",
+        city="San Jose",
+        state="CA",
+        zip_code="95134",
+        price_monthly=4800.0,
+        bedrooms=3,
+        bathrooms=2.0,
+        dogs_allowed=True,
+        llm_summary="3bd house on Mill River Ln.",
+        source_urls_json='["https://www.rent.com/r/552-mill-river-ln-san-jose-ca-577670"]',
+        source_platforms_json='["Rent.com"]',
+    )
+    db.add(existing)
+    db.commit()
+
+    incoming_redfin = ParsedRentalListing(
+        title="552 Mill River Ln - San Jose",
+        address="552 Mill River Ln",
+        city="San Jose",
+        state="CA",
+        zip_code="95134",
+        price_monthly=4800.0,
+        bedrooms=2,
+        bathrooms=2.0,
+        dogs_allowed=True,
+        llm_summary="Redfin listing for 552 Mill River Ln.",
+    )
+    cfg = Settings(_env_file=None)
+    match, score, _ = find_duplicate_listing(
+        db,
+        incoming_redfin,
+        "https://www.redfin.com/CA/San-Jose/552-Mill-River-Ln-95134/home/577670",
+        settings=cfg,
+        source_platform="Redfin",
+    )
+    assert match is not None
+    assert match.id == existing.id
+    assert score == 100.0

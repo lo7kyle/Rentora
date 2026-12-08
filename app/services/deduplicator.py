@@ -13,7 +13,7 @@ from rapidfuzz import fuzz
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db.models import SilverListing
+from app.db.models import BronzePayload, NotificationLog, SilverListing
 from app.schemas import ParsedRentalListing
 
 # Standard USPS street suffix & directional normalization table
@@ -94,13 +94,30 @@ def calculate_address_similarity(address_a: str, address_b: str) -> float:
     return round(max(token_set, token_sort), 2)
 
 
+def extract_unit_token(norm_address: str) -> Optional[str]:
+    """Return normalized unit identifier (e.g. '2b') if explicitly present, else None."""
+    match = re.search(r"\b(?:apt|ste)\s+([a-z0-9\-]+)\b", norm_address)
+    return match.group(1) if match else None
+
+
 def find_duplicate_listing(
     db: Session,
     parsed: ParsedRentalListing,
     source_url: str,
     settings: Optional[Settings] = None,
+    source_platform: Optional[str] = None,
 ) -> Tuple[Optional[SilverListing], float, str]:
     """Search SQLite `silver_listings` for an existing entity matching `parsed` or `source_url`.
+
+    Deduplication rules:
+    1. Exact `source_url` match -> always merge.
+    2. Same/fuzzy normalized street address (>= threshold):
+       - Different ZIP codes -> never merge.
+       - Both have explicit unit numbers and they differ (e.g., Apt 101 vs Apt 204) -> never merge.
+       - Same platform AND different bedroom count AND different rent (>$100 apart) -> keep separate
+         (distinct floorplans listed by the same complex on the same platform).
+       - Otherwise (same bedrooms, OR cross-platform listing for the same property/building,
+         OR same rent at same address) -> merge into one master entity!
 
     Returns `(matched_record, similarity_score, match_reason)`.
     """
@@ -117,8 +134,10 @@ def find_duplicate_listing(
         if any(u.strip().rstrip("/") == normalized_url for u in urls):
             return candidate, 100.0, "exact_source_url"
 
-    # 2. Address fuzzy match (with bedroom/city guard to avoid false positives on multi-unit)
+    # 2. Address fuzzy match
     incoming_norm = normalize_address(parsed.address)
+    incoming_unit = extract_unit_token(incoming_norm) if incoming_norm else None
+    incoming_plat = (source_platform or "").strip().lower()
     best_match: Optional[SilverListing] = None
     best_score = 0.0
     best_reason = ""
@@ -128,16 +147,35 @@ def find_duplicate_listing(
             if not candidate.normalized_address:
                 continue
 
-            # Guard: avoid merging 2-bed and 4-bed units at the same apartment complex
-            if candidate.bedrooms != parsed.bedrooms:
-                continue
-
             # Guard: if both have ZIP codes and they differ, skip
             if parsed.zip_code and candidate.zip_code and parsed.zip_code != candidate.zip_code:
                 continue
 
+            # Guard: distinct explicit unit numbers at same street address stay separate
+            cand_unit = extract_unit_token(candidate.normalized_address)
+            if incoming_unit and cand_unit and incoming_unit != cand_unit:
+                continue
+
             score = calculate_address_similarity(incoming_norm, candidate.normalized_address)
-            if score >= cfg.dedup_similarity_threshold and score > best_score:
+            if score < cfg.dedup_similarity_threshold:
+                continue
+
+            # Bedroom guard: only keep different-bedroom listings separate when they are
+            # distinct floorplans on the SAME platform with meaningfully different prices.
+            if candidate.bedrooms != parsed.bedrooms:
+                try:
+                    cand_platforms = {
+                        p.strip().lower()
+                        for p in json.loads(candidate.source_platforms_json or "[]")
+                    }
+                except json.JSONDecodeError:
+                    cand_platforms = set()
+                same_platform = (not incoming_plat) or (incoming_plat in cand_platforms)
+                price_diff = abs(candidate.price_monthly - parsed.price_monthly)
+                if same_platform and price_diff > 100.0:
+                    continue
+
+            if score > best_score:
                 best_match = candidate
                 best_score = score
                 best_reason = f"fuzzy_address ({score:.1f}%)"
@@ -171,3 +209,112 @@ def find_duplicate_listing(
                 return candidate, float(title_sim), f"city_layout_sqft_title ({title_sim:.1f}%)"
 
     return None, 0.0, ""
+
+
+def deduplicate_existing_listings(
+    db: Session,
+    settings: Optional[Settings] = None,
+) -> int:
+    """Merge any existing cross-platform duplicate rows already stored in `silver_listings`.
+
+    Preserves the higher-scoring/eligible or user-tracked (APPLIED/TOURED) row as master,
+    combines source URLs, platforms, price histories, notes, and repoints Bronze/Notification FKs.
+    Returns the number of duplicate rows merged and removed.
+    """
+    cfg = settings or get_settings()
+    rows = (
+        db.query(SilverListing)
+        .order_by(
+            SilverListing.is_eligible.desc(),
+            SilverListing.score.desc(),
+            SilverListing.id.asc(),
+        )
+        .all()
+    )
+
+    kept: list[SilverListing] = []
+    merged_count = 0
+
+    for row in rows:
+        norm_addr = row.normalized_address or normalize_address(row.address)
+        row_unit = extract_unit_token(norm_addr) if norm_addr else None
+        row_platforms = {
+            p.strip().lower() for p in json.loads(row.source_platforms_json or "[]")
+        }
+
+        master: Optional[SilverListing] = None
+        if norm_addr:
+            for cand in kept:
+                cand_addr = cand.normalized_address or normalize_address(cand.address)
+                if not cand_addr:
+                    continue
+                if row.zip_code and cand.zip_code and row.zip_code != cand.zip_code:
+                    continue
+                cand_unit = extract_unit_token(cand_addr)
+                if row_unit and cand_unit and row_unit != cand_unit:
+                    continue
+                sim = calculate_address_similarity(norm_addr, cand_addr)
+                if sim < cfg.dedup_similarity_threshold:
+                    continue
+
+                if cand.bedrooms != row.bedrooms:
+                    cand_platforms = {
+                        p.strip().lower() for p in json.loads(cand.source_platforms_json or "[]")
+                    }
+                    same_platform = bool(row_platforms & cand_platforms) and (
+                        row_platforms == cand_platforms
+                    )
+                    price_diff = abs(cand.price_monthly - row.price_monthly)
+                    if same_platform and price_diff > 100.0:
+                        continue
+
+                master = cand
+                break
+
+        if master is None:
+            kept.append(row)
+            continue
+
+        # Merge `row` into `master`
+        m_urls = json.loads(master.source_urls_json or "[]")
+        for u in json.loads(row.source_urls_json or "[]"):
+            if u not in m_urls:
+                m_urls.append(u)
+        master.source_urls_json = json.dumps(m_urls)
+
+        m_plats = json.loads(master.source_platforms_json or "[]")
+        for p in json.loads(row.source_platforms_json or "[]"):
+            if p not in m_plats:
+                m_plats.append(p)
+        master.source_platforms_json = json.dumps(m_plats)
+
+        m_hist = json.loads(master.price_history_json or "[]")
+        m_hist.extend(json.loads(row.price_history_json or "[]"))
+        master.price_history_json = json.dumps(m_hist)
+
+        # Preserve richer attributes & application tracking
+        master.bedrooms = max(master.bedrooms, row.bedrooms)
+        master.bathrooms = max(master.bathrooms, row.bathrooms)
+        master.square_feet = master.square_feet or row.square_feet
+        master.concession_deal = master.concession_deal or row.concession_deal
+        master.effective_price_monthly = master.effective_price_monthly or row.effective_price_monthly
+        master.deal_reasoning = master.deal_reasoning or row.deal_reasoning
+        if master.application_status == "NEW" and row.application_status != "NEW":
+            master.application_status = row.application_status
+            master.applied_at = master.applied_at or row.applied_at
+        if row.user_notes and row.user_notes not in (master.user_notes or ""):
+            master.user_notes = f"{master.user_notes} | {row.user_notes}".strip(" |")
+
+        # Re-point Bronze & Notification foreign keys before deleting duplicate row
+        db.query(BronzePayload).filter(BronzePayload.listing_id == row.id).update(
+            {BronzePayload.listing_id: master.id}
+        )
+        db.query(NotificationLog).filter(NotificationLog.listing_id == row.id).update(
+            {NotificationLog.listing_id: master.id}
+        )
+        db.delete(row)
+        merged_count += 1
+
+    if merged_count:
+        db.commit()
+    return merged_count

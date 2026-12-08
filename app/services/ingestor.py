@@ -307,6 +307,7 @@ async def ingest_raw_listing(
         parsed,
         raw_input.source_url,
         settings=cfg,
+        source_platform=raw_input.source_platform,
     )
 
     is_duplicate_merge = False
@@ -364,6 +365,11 @@ async def ingest_raw_listing(
         existing.deal_reasoning = existing.deal_reasoning or parsed.deal_reasoning
         if existing.home_type == HomeType.OTHER.value and parsed.home_type != HomeType.OTHER:
             existing.home_type = parsed.home_type.value
+        # Keep the richer/larger floorplan when cross-platform aggregators disagree (e.g. 1bd min vs 2bd unit)
+        if parsed.bedrooms > existing.bedrooms:
+            existing.bedrooms = parsed.bedrooms
+        if parsed.bathrooms > existing.bathrooms:
+            existing.bathrooms = parsed.bathrooms
 
         # Re-evaluate score after merge
         merged_parsed = ParsedRentalListing(
