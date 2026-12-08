@@ -58,6 +58,9 @@ LISTINGS_HEADERS = [
     "Cons & Red Flags",
     "Source URLs",
     "Applied Date",
+    "Showing Date",
+    "Favorite",
+    "Contact Info",
     "Notes",
     "Updated At",
 ]
@@ -112,6 +115,9 @@ def _format_listing_row(row: SilverListing) -> list[Any]:
         " | ".join(cons),
         "\n".join(urls),
         row.applied_at.strftime("%Y-%m-%d") if row.applied_at else "",
+        row.showing_at.strftime("%Y-%m-%d %H:%M") if row.showing_at else "",
+        "YES" if row.is_favorite else "",
+        row.contact_info or "",
         row.user_notes or "",
         row.updated_at.strftime("%Y-%m-%d %H:%M") if row.updated_at else "",
     ]
@@ -207,7 +213,7 @@ def _sync_via_cli(
         return False
 
     ops = [
-        {"op": "clear", "range": "Listings!A1:AD1000"},
+        {"op": "clear", "range": "Listings!A1:AG1000"},
         {"op": "write", "range": "Listings!A1", "data": listings_matrix},
         {"op": "clear", "range": "Applications!A1:J1000"},
         {"op": "write", "range": "Applications!A1", "data": apps_matrix},

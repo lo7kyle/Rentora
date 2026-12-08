@@ -42,10 +42,11 @@ def _setup_test_client(tmp_path: Path):
 def test_full_ingest_dedup_application_tracking_and_alerts(tmp_path: Path) -> None:
     client, _, engine = _setup_test_client(tmp_path)
     try:
-        # 1. Dashboard loads
+        # 1. Dashboard loads with separated Scrape Studio and Map & Filter sections
         dash = client.get("/")
         assert dash.status_code == 200
-        assert "Quick Refresh Pull" in dash.text
+        assert "Scrape Studio" in dash.text
+        assert "Filter Map &amp; List" in dash.text
 
         # 2. Ingest high-scoring eligible North SJ listing via /parse
         payload1 = {
@@ -66,14 +67,26 @@ def test_full_ingest_dedup_application_tracking_and_alerts(tmp_path: Path) -> No
         assert d1["listing"]["scoring"]["score"] >= 65
         assert len(d1["alerts_triggered"]) == 1  # NEW_MATCH alert created
 
-        # 3. Mark listing as APPLIED with personal notes
+        # 3. Mark listing as APPLIED, schedule a showing date, star as favorite, and save contact info
         upd = client.patch(
             f"/api/v1/listings/{listing_id}/application",
-            json={"application_status": "APPLIED", "user_notes": "Submitted app on Zillow"},
+            json={
+                "application_status": "APPLIED",
+                "user_notes": "Submitted app on Zillow",
+                "showing_at": "2026-12-10T14:30:00Z",
+                "is_favorite": True,
+                "contact_info": "Jane Doe (408-555-0199)",
+                "application_url": "https://apply.example.com/123",
+            },
         )
         assert upd.status_code == 200
-        assert upd.json()["application_status"] == "APPLIED"
-        assert upd.json()["applied_at"] is not None
+        u_data = upd.json()
+        assert u_data["application_status"] == "APPLIED"
+        assert u_data["applied_at"] is not None
+        assert u_data["showing_at"] is not None
+        assert u_data["is_favorite"] is True
+        assert u_data["contact_info"] == "Jane Doe (408-555-0199)"
+        assert u_data["application_url"] == "https://apply.example.com/123"
 
         # 4. Ingest cross-platform duplicate with price drop on FB Marketplace
         payload2 = {

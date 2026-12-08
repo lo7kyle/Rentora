@@ -90,6 +90,10 @@ class SilverListing(Base):
         index=True,
     )
     applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    showing_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_favorite: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    contact_info: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    application_url: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     user_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     last_alerted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
