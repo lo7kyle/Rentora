@@ -5,7 +5,12 @@ from types import SimpleNamespace
 from app.config import Settings
 from app.schemas import LaundryType, ParkingType, ParsedRentalListing, RawListingInput
 from app.services import parser as parser_module
-from app.services.parser import extract_dog_weight_limit_lbs, fallback_parse_listing, parse_listing
+from app.services.parser import (
+    extract_address_from_url,
+    extract_dog_weight_limit_lbs,
+    fallback_parse_listing,
+    parse_listing,
+)
 
 
 def test_extract_dog_weight_limit_lbs_detects_caps() -> None:
@@ -118,3 +123,35 @@ def test_fallback_parser_detects_one_month_free_concession_math() -> None:
     assert parsed.effective_price_monthly == 4510.0
     assert parsed.deal_reasoning is not None
     assert "4,510.00" in parsed.deal_reasoning
+
+
+def test_extract_address_from_zillow_redfin_and_zumper_urls() -> None:
+    zillow = extract_address_from_url(
+        "https://www.zillow.com/homedetails/501-Manhattan-Pl-San-Jose-CA-95136/19706848_zpid/"
+    )
+    assert zillow == {
+        "address": "501 Manhattan Pl",
+        "city": "San Jose",
+        "state": "CA",
+        "zip_code": "95136",
+    }
+
+    redfin = extract_address_from_url(
+        "https://www.redfin.com/CA/San-Jose/552-Mill-River-Ln-95134/home/577670"
+    )
+    assert redfin == {
+        "address": "552 Mill River Ln",
+        "city": "San Jose",
+        "state": "CA",
+        "zip_code": "95134",
+    }
+
+    zumper = extract_address_from_url(
+        "https://www.zumper.com/address/99-bassett-st-san-jose-ca-95110-usa"
+    )
+    assert zumper == {
+        "address": "99 Bassett St",
+        "city": "San Jose",
+        "state": "CA",
+        "zip_code": "95110",
+    }

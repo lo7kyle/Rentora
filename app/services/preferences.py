@@ -74,6 +74,7 @@ def preferences_to_schema(row: SearchPreferences) -> SearchPreferencesSchema:
         home_types=json.loads(row.home_types_json or "[]"),
         enabled_platforms=json.loads(row.enabled_platforms_json or "[]"),
         schedule_cooldown_minutes=row.schedule_cooldown_minutes,
+        max_listings_per_source=row.max_listings_per_source or 8,
         last_refresh_at=row.last_refresh_at,
     )
 

@@ -14,7 +14,8 @@ into a validated `ParsedRentalListing` Pydantic v2 contract. Includes:
 
 import logging
 import re
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
+from urllib.parse import urlparse
 
 from app.config import Settings, get_settings
 from app.schemas import HomeType, LaundryType, ParsedRentalListing, ParkingType, RawListingInput
@@ -226,6 +227,109 @@ def build_extraction_prompt(raw_input: RawListingInput, settings: Settings) -> s
     )
 
 
+# Street suffix tokens used when splitting URL slugs into street address vs. city
+_URL_STREET_SUFFIXES = {
+    "st", "street", "ave", "avenue", "blvd", "boulevard", "dr", "drive",
+    "rd", "road", "ln", "lane", "ct", "court", "pl", "place", "way",
+    "cir", "circle", "ter", "terrace", "pkwy", "parkway", "loop", "trl", "trail",
+}
+
+
+def extract_address_from_url(source_url: str) -> Dict[str, Optional[str]]:
+    """Parse `{address, city, state, zip_code}` from Zillow, Redfin, Zumper, or Rent.com URLs.
+
+    Examples:
+    - https://www.zillow.com/homedetails/501-Manhattan-Pl-San-Jose-CA-95136/19706848_zpid/
+    - https://www.redfin.com/CA/San-Jose/552-Mill-River-Ln-95134/home/577670
+    - https://www.zumper.com/address/99-bassett-st-san-jose-ca-95110-usa
+    """
+    result: Dict[str, Optional[str]] = {
+        "address": None,
+        "city": None,
+        "state": None,
+        "zip_code": None,
+    }
+    if not source_url:
+        return result
+
+    parsed_url = urlparse(source_url.strip())
+    host = parsed_url.netloc.lower()
+    path = parsed_url.path.strip("/")
+
+    # 1. Redfin: /CA/San-Jose/552-Mill-River-Ln-95134/home/577670
+    redfin_match = re.match(
+        r"^([A-Z]{2})/([^/]+)/(\d+[^/]+?)-(\d{5})/(?:home|apartment)/",
+        path,
+        re.IGNORECASE,
+    )
+    if "redfin.com" in host and redfin_match:
+        result["state"] = redfin_match.group(1).upper()
+        result["city"] = redfin_match.group(2).replace("-", " ").title()
+        result["address"] = redfin_match.group(3).replace("-", " ").title()
+        result["zip_code"] = redfin_match.group(4)
+        return result
+
+    # 2. Zillow / Zumper / Rent.com slug containing street + city + state + zip
+    slug: Optional[str] = None
+    zillow_match = re.search(r"homedetails/([^/]+)/", path, re.IGNORECASE)
+    zumper_match = re.search(r"address/([^/]+)", path, re.IGNORECASE)
+    rent_match = re.search(r"r/([^/]+)", path, re.IGNORECASE)
+
+    if zillow_match:
+        slug = zillow_match.group(1)
+    elif zumper_match:
+        slug = re.sub(r"-usa$", "", zumper_match.group(1), flags=re.IGNORECASE)
+    elif "rent.com" in host and rent_match:
+        slug = re.sub(r"-\d+$", "", rent_match.group(1))
+
+    if not slug:
+        return result
+
+    tokens = [t for t in slug.split("-") if t]
+    if len(tokens) < 4 or not tokens[0].isdigit():
+        return result
+
+    # Extract trailing 5-digit ZIP and 2-letter state
+    if re.fullmatch(r"\d{5}", tokens[-1]):
+        result["zip_code"] = tokens.pop()
+    if tokens and re.fullmatch(r"[A-Za-z]{2}", tokens[-1]):
+        result["state"] = tokens.pop().upper()
+
+    # Split remaining tokens into street address and city using the last street suffix
+    split_idx = -1
+    for idx, tok in enumerate(tokens):
+        if idx >= 1 and tok.lower() in _URL_STREET_SUFFIXES:
+            split_idx = idx
+    if split_idx != -1 and split_idx < len(tokens) - 1:
+        # Include optional unit token right after street suffix (e.g. "Unit-2" / "Apt-B")
+        end_addr = split_idx + 1
+        if (
+            end_addr + 1 < len(tokens)
+            and tokens[end_addr].lower() in {"apt", "unit", "ste", "suite"}
+        ):
+            end_addr += 2
+        result["address"] = " ".join(tokens[:end_addr]).title()
+        city_tokens = tokens[end_addr:]
+        if city_tokens:
+            result["city"] = " ".join(city_tokens).title()
+
+    return result
+
+
+def _enrich_from_url(parsed: ParsedRentalListing, source_url: str) -> ParsedRentalListing:
+    """Fill missing address/city/state/zip from structured listing URLs."""
+    url_parts = extract_address_from_url(source_url)
+    if not parsed.address and url_parts["address"]:
+        parsed.address = url_parts["address"]
+    if not parsed.city and url_parts["city"]:
+        parsed.city = url_parts["city"]
+    if not parsed.state and url_parts["state"]:
+        parsed.state = url_parts["state"]
+    if not parsed.zip_code and url_parts["zip_code"]:
+        parsed.zip_code = url_parts["zip_code"]
+    return parsed
+
+
 def _enrich_concessions(
     parsed: ParsedRentalListing,
     raw_text: str,
@@ -276,14 +380,17 @@ def _extract_with_gemini(
 
     if getattr(response, "parsed", None) is not None:
         if isinstance(response.parsed, ParsedRentalListing):
-            return _enrich_concessions(response.parsed, raw_input.raw_text, settings)
+            parsed = _enrich_from_url(response.parsed, raw_input.source_url)
+            return _enrich_concessions(parsed, raw_input.raw_text, settings)
         parsed = ParsedRentalListing.model_validate(response.parsed)
+        parsed = _enrich_from_url(parsed, raw_input.source_url)
         return _enrich_concessions(parsed, raw_input.raw_text, settings)
 
     if not getattr(response, "text", None):
         raise ValueError("Gemini returned an empty response payload")
 
     parsed = ParsedRentalListing.model_validate_json(response.text)
+    parsed = _enrich_from_url(parsed, raw_input.source_url)
     return _enrich_concessions(parsed, raw_input.raw_text, settings)
 
 
@@ -349,6 +456,13 @@ def fallback_parse_listing(
 
     zip_match = re.search(r"\b(9\d{4})\b", text) or re.search(r"\b(\d{5})\b", text)
     zip_code = zip_match.group(1) if zip_match else None
+
+    # Fill missing address/city/state/zip from structured Zillow/Redfin/Zumper/Rent.com URLs
+    url_parts = extract_address_from_url(raw_input.source_url)
+    address = address or url_parts["address"]
+    city = city or url_parts["city"]
+    state = state or url_parts["state"]
+    zip_code = zip_code or url_parts["zip_code"]
 
     # 5. Dog policy & restrictions
     no_dogs = bool(

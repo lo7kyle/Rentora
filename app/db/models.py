@@ -168,6 +168,7 @@ class SearchPreferences(Base):
         default='["Craigslist", "Zumper", "Redfin", "Rent.com", "PadMapper", "Gmail Alert"]',
     )
     schedule_cooldown_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    max_listings_per_source: Mapped[int] = mapped_column(Integer, nullable=False, default=8)
     last_refresh_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
