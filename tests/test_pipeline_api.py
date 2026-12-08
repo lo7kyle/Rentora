@@ -113,6 +113,17 @@ def test_full_ingest_dedup_application_tracking_and_alerts(tmp_path: Path) -> No
         alert_types = {n["alert_type"] for n in notifs}
         assert "NEW_MATCH" in alert_types
         assert "APPLIED_PRICE_CHANGE" in alert_types
+
+        # 6. Verify Dismiss All & Clear All notification endpoints
+        dismiss_res = client.post("/api/v1/notifications/read-all")
+        assert dismiss_res.status_code == 200
+        assert dismiss_res.json()["dismissed"] >= 2
+        assert client.get("/api/v1/notifications?unread_only=true").json() == []
+
+        clear_res = client.delete("/api/v1/notifications")
+        assert clear_res.status_code == 200
+        assert clear_res.json()["cleared"] >= 2
+        assert client.get("/api/v1/notifications").json() == []
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

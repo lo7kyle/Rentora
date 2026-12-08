@@ -374,6 +374,26 @@ def mark_notification_read(
     return {"ok": True}
 
 
+@app.post("/api/v1/notifications/read-all", tags=["Notifications"])
+def mark_all_notifications_read(db: Session = Depends(get_db)) -> dict[str, int]:
+    """Dismiss (mark as read) all unread dashboard notifications."""
+    updated = (
+        db.query(NotificationLog)
+        .filter(NotificationLog.is_read.is_(False))
+        .update({NotificationLog.is_read: True})
+    )
+    db.commit()
+    return {"dismissed": updated}
+
+
+@app.delete("/api/v1/notifications", tags=["Notifications"])
+def clear_all_notifications(db: Session = Depends(get_db)) -> dict[str, int]:
+    """Permanently clear all notifications from the dashboard feed."""
+    deleted = db.query(NotificationLog).delete()
+    db.commit()
+    return {"cleared": deleted}
+
+
 @app.post("/api/v1/notifications/applied-digest", tags=["Notifications"])
 def trigger_applied_digest(
     db: Session = Depends(get_db),
