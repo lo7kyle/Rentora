@@ -266,6 +266,10 @@ class ListingRecord(BaseModel):
     walkability: WalkabilityAssessment
     application_status: ApplicationStatus = ApplicationStatus.NEW
     applied_at: Optional[datetime] = None
+    showing_at: Optional[datetime] = None
+    is_favorite: bool = False
+    contact_info: Optional[str] = None
+    application_url: Optional[str] = None
     user_notes: Optional[str] = None
     source_urls: list[str] = Field(default_factory=list)
     source_platforms: list[str] = Field(default_factory=list)
@@ -288,11 +292,16 @@ class IngestResponse(BaseModel):
 
 
 class ApplicationUpdateRequest(BaseModel):
-    """Payload for updating application status and personal tour notes."""
+    """Payload for updating application status, showing schedule, favorite flag, and notes."""
 
-    application_status: ApplicationStatus
+    application_status: Optional[ApplicationStatus] = None
     user_notes: Optional[str] = None
     applied_at: Optional[datetime] = None
+    showing_at: Optional[datetime] = None
+    clear_showing: bool = False
+    is_favorite: Optional[bool] = None
+    contact_info: Optional[str] = None
+    application_url: Optional[str] = None
 
 
 class SavedSearchSourceCreate(BaseModel):

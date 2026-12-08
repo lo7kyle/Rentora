@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ app_name }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link
     rel="stylesheet"
@@ -17,323 +20,492 @@
     crossorigin=""
   ></script>
   <style>
-    /* Zillow-style price pill markers on Leaflet map */
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+
+    /* Modern Zillow/Airbnb-style map price pills */
     .rentora-pin {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 3px 8px;
+      padding: 4px 10px;
       border-radius: 9999px;
       font-size: 11px;
       font-weight: 700;
+      letter-spacing: -0.01em;
       white-space: nowrap;
       border: 2px solid #ffffff;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-      transition: transform 0.12s ease, z-index 0.12s ease;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.25);
+      transition: transform 0.14s ease, box-shadow 0.14s ease;
       cursor: pointer;
     }
     .rentora-pin:hover,
     .rentora-pin.pin-active {
-      transform: scale(1.15);
+      transform: scale(1.16);
       z-index: 9999 !important;
-      border-color: #38bdf8;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
+      border-color: #0f172a;
     }
     .pin-eligible { background: #059669; color: #ffffff; }
     .pin-applied { background: #d97706; color: #ffffff; }
-    .pin-rejected { background: #475569; color: #e2e8f0; }
+    .pin-showing { background: #2563eb; color: #ffffff; }
+    .pin-rejected { background: #64748b; color: #ffffff; opacity: 0.85; }
+
     .leaflet-tooltip.rentora-tooltip {
-      background: #0f172a;
-      color: #f8fafc;
-      border: 1px solid #334155;
-      border-radius: 10px;
-      padding: 8px 10px;
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 10px 12px;
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
       font-size: 12px;
     }
     .leaflet-tooltip.rentora-tooltip::before { display: none; }
+    .leaflet-popup-content-wrapper {
+      border-radius: 14px;
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+    }
     .card-selected {
-      border-color: #38bdf8 !important;
-      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+      border-color: #2563eb !important;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+    .chip-active {
+      background-color: #0f172a !important;
+      color: #ffffff !important;
+      border-color: #0f172a !important;
     }
   </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen">
-  <!-- Top Bar -->
-  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-30">
-    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h1 class="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-          <span>Rentora</span>
-          <span id="headerLocationBadge" class="text-xs font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-            South Bay · North SJ / Micron Focus
-          </span>
-        </h1>
-        <p id="headerCriteriaSummary" class="text-xs text-slate-400 mt-0.5">
-          Criteria: Toto ({{ toto_weight_lbs|int }} lbs) · Min 2bd/2ba · Budget &le; ${{ "{:,.0f}".format(max_monthly_rent) }}/mo · Manual pulls silent (batch emails on schedule)
-        </p>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+  <!-- Clean Glass Top Bar -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
+    <div class="max-w-[1640px] mx-auto px-4 lg:px-6 h-16 flex items-center justify-between gap-4">
+      <!-- Brand + Active Area -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-extrabold text-lg flex items-center justify-center shadow-sm">
+          R
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-base font-extrabold tracking-tight text-slate-900">Rentora</h1>
+            <span id="headerLocationBadge" class="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+              North San Jose · 10 mi
+            </span>
+          </div>
+          <p id="headerCriteriaSummary" class="text-[11px] text-slate-500 truncate">
+            Toto ({{ toto_weight_lbs|int }} lbs) · Min 2bd/2ba · Budget &le; ${{ "{:,.0f}".format(max_monthly_rent) }}/mo
+          </p>
+        </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <button id="refreshBtn" onclick="triggerRefresh()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold shadow transition flex items-center gap-2">
+
+      <!-- Section Navigation Tabs (Separating Explore/Filter vs. Scrape Studio vs. Alerts) -->
+      <nav class="hidden md:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 text-xs font-semibold">
+        <button id="tab-explore" onclick="switchTab('explore')" class="px-3.5 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition">
+          Map &amp; Filter
+        </button>
+        <button id="tab-scrape" onclick="switchTab('scrape')" class="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition">
+          Scrape Studio
+        </button>
+        <button id="tab-alerts" onclick="switchTab('alerts')" class="px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
+          <span>Alerts</span>
+          <span id="navAlertBadge" class="hidden px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px]">0</span>
+        </button>
+      </nav>
+
+      <!-- Global Actions -->
+      <div class="flex items-center gap-2">
+        <button id="refreshBtn" onclick="triggerRefresh()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition flex items-center gap-1.5">
           <span id="refreshSpinner" class="hidden animate-spin">&#9696;</span>
-          <span>Quick Refresh Pull</span>
+          <span>Quick Pull</span>
         </button>
-        <button onclick="openIngestModal()" class="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition">
-          + Paste Listing
+        <button onclick="openIngestModal()" class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+          + Paste
         </button>
-        <button onclick="syncSheets()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-medium transition">
-          Sync Sheets
+        <button onclick="syncSheets()" class="hidden sm:inline-flex px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold transition">
+          Sync Sheet
         </button>
         {% if sheet_url %}
-        <a href="{{ sheet_url }}" target="_blank" rel="noopener" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 text-sm font-medium transition">
+        <a href="{{ sheet_url }}" target="_blank" rel="noopener" class="hidden xl:inline-flex px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-xs font-semibold transition">
           Google Sheet &#8599;
         </a>
         {% endif %}
-        <a href="/docs" target="_blank" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-sm font-medium transition">
-          API Docs
-        </a>
       </div>
     </div>
   </header>
 
-  <main class="max-w-[1600px] mx-auto px-4 py-4 space-y-4">
+  <main class="max-w-[1640px] mx-auto px-4 lg:px-6 py-4 space-y-4">
+    <!-- Mobile Tabs -->
+    <div class="flex md:hidden items-center bg-slate-200/70 p-1 rounded-xl text-xs font-semibold">
+      <button onclick="switchTab('explore')" class="flex-1 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm">Map &amp; Filter</button>
+      <button onclick="switchTab('scrape')" class="flex-1 py-1.5 rounded-lg text-slate-600">Scrape Studio</button>
+      <button onclick="switchTab('alerts')" class="flex-1 py-1.5 rounded-lg text-slate-600">Alerts</button>
+    </div>
+
     <!-- Status Toast -->
-    <div id="toast" class="hidden rounded-lg border px-4 py-3 text-sm"></div>
+    <div id="toast" class="hidden rounded-xl border px-4 py-3 text-xs font-medium shadow-sm"></div>
 
-    <!-- KPI Strip -->
-    <section class="grid grid-cols-2 md:grid-cols-5 gap-3">
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400 uppercase tracking-wide">Total Tracked</div>
-        <div id="kpiTotal" class="text-xl font-bold mt-0.5">0</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400 uppercase tracking-wide">Showing (Filtered)</div>
-        <div id="kpiShowing" class="text-xl font-bold text-indigo-300 mt-0.5">0</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400 uppercase tracking-wide">Eligible Matches</div>
-        <div id="kpiEligible" class="text-xl font-bold text-emerald-400 mt-0.5">0</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400 uppercase tracking-wide">Applied / Active</div>
-        <div id="kpiApplied" class="text-xl font-bold text-amber-400 mt-0.5">0</div>
-      </div>
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3">
-        <div class="text-[11px] text-slate-400 uppercase tracking-wide">Unread Alerts</div>
-        <div id="kpiAlerts" class="text-xl font-bold text-sky-400 mt-0.5">0</div>
-      </div>
-    </section>
+    <!-- ===================================================================== -->
+    <!-- SECTION 1: EXPLORE — FILTER MAP & LIST (Strictly Filtering, No Scrape) -->
+    <!-- ===================================================================== -->
+    <div id="panel-explore" class="space-y-4">
+      <!-- Compact KPI Summary Strip -->
+      <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div class="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 shadow-xs">
+          <div class="text-[11px] font-medium text-slate-500">Showing</div>
+          <div class="text-xl font-extrabold text-slate-900"><span id="kpiShowing">0</span> <span class="text-xs font-medium text-slate-400">/ <span id="kpiTotal">0</span></span></div>
+        </div>
+        <div class="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 shadow-xs">
+          <div class="text-[11px] font-medium text-slate-500">Eligible Matches</div>
+          <div id="kpiEligible" class="text-xl font-extrabold text-emerald-600">0</div>
+        </div>
+        <div class="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 shadow-xs">
+          <div class="text-[11px] font-medium text-slate-500">Upcoming Showings</div>
+          <div id="kpiShowings" class="text-xl font-extrabold text-blue-600">0</div>
+        </div>
+        <div class="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 shadow-xs">
+          <div class="text-[11px] font-medium text-slate-500">Applied / Active</div>
+          <div id="kpiApplied" class="text-xl font-extrabold text-amber-600">0</div>
+        </div>
+        <div class="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 shadow-xs">
+          <div class="text-[11px] font-medium text-slate-500">Favorites</div>
+          <div id="kpiFavorites" class="text-xl font-extrabold text-rose-500">0</div>
+        </div>
+        <div class="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 shadow-xs">
+          <div class="text-[11px] font-medium text-slate-500">Unread Alerts</div>
+          <div id="kpiAlerts" class="text-xl font-extrabold text-indigo-600">0</div>
+        </div>
+      </section>
 
-    <!-- Search Location, Radius & Editable Criteria Panel -->
-    <section class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold text-white">Search Location, Radius &amp; Active Criteria</h2>
-        <span class="text-[11px] text-slate-400">
-          Edit criteria to broaden or narrow your search. Previously scraped URLs are automatically skipped.
-        </span>
-      </div>
-
-      <div class="grid grid-cols-2 md:grid-cols-8 gap-2 text-xs">
-        <div class="col-span-2">
-          <label class="block text-slate-400 mb-1">City or ZIP Code</label>
-          <input id="prefLocation" type="text" placeholder="e.g. North San Jose, CA or 95134" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100" />
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Radius (miles)</label>
-          <input id="prefRadius" type="number" min="1" max="50" step="1" value="10" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100" />
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Max Rent ($)</label>
-          <input id="prefMaxRent" type="number" min="500" step="100" value="4800" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100" />
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Min Beds</label>
-          <input id="prefMinBeds" type="number" min="0" max="6" value="2" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100" />
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Min Baths</label>
-          <input id="prefMinBaths" type="number" min="1" max="5" step="0.5" value="2.0" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100" />
-        </div>
-        <div>
-          <label class="block text-slate-400 mb-1">Toto (lbs)</label>
-          <input id="prefTotoWeight" type="number" min="1" max="150" value="22" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100" />
-        </div>
-        <div class="flex items-end gap-1.5">
-          <button onclick="saveCriteriaAndScrape(false)" class="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium">
-            Save
-          </button>
-          <button onclick="saveCriteriaAndScrape(true)" class="flex-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">
-            Scrape
-          </button>
-        </div>
-      </div>
-
-      <!-- Checkboxes: Home Types, Websites & Quick Attributes -->
-      <div class="grid md:grid-cols-3 gap-3 pt-2 border-t border-slate-800/80 text-xs">
-        <div>
-          <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mb-1.5">Home Types (Filters Map &amp; List)</div>
-          <div id="homeTypeCheckboxes" class="flex flex-wrap gap-2"></div>
-        </div>
-        <div>
-          <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mb-1.5">Websites to Scrape &amp; Show</div>
-          <div id="platformCheckboxes" class="flex flex-wrap gap-2"></div>
-        </div>
-        <div>
-          <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide mb-1.5">Quick Filters &amp; Sort</div>
+      <!-- DEDICATED FILTER BAR (Controls Map & List Display Only — Never Scrapes) -->
+      <section class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Filter Map &amp; List</span>
+            <button onclick="resetDisplayFilters()" class="text-[11px] font-medium text-blue-600 hover:underline">Reset Filters</button>
+          </div>
           <div class="flex flex-wrap items-center gap-2">
-            <label class="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded cursor-pointer">
-              <input type="checkbox" id="filterEligible" onchange="applyFiltersAndRender()" class="accent-emerald-500" />
-              <span>Eligible</span>
-            </label>
-            <label class="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded cursor-pointer">
-              <input type="checkbox" id="filterApplied" onchange="applyFiltersAndRender()" class="accent-amber-500" />
-              <span>Applied</span>
-            </label>
-            <label class="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded cursor-pointer">
-              <input type="checkbox" id="filterDealsOnly" onchange="applyFiltersAndRender()" class="accent-indigo-500" />
-              <span>Deals</span>
-            </label>
-            <label class="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded cursor-pointer">
-              <input type="checkbox" id="filterYardOnly" onchange="applyFiltersAndRender()" class="accent-emerald-500" />
-              <span>Fenced Yard</span>
-            </label>
-            <label class="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded cursor-pointer">
-              <input type="checkbox" id="filterLaundryOnly" onchange="applyFiltersAndRender()" class="accent-sky-500" />
-              <span>In-Unit W/D</span>
-            </label>
-            <select id="sortSelect" onchange="applyFiltersAndRender()" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200">
+            <input id="searchTextInput" type="text" placeholder="Search street, city, title..." oninput="applyFiltersAndRender()" class="bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white outline-none rounded-xl px-3 py-1.5 text-xs w-56 transition" />
+            <input id="displayMaxRent" type="number" step="100" placeholder="Max $" oninput="applyFiltersAndRender()" class="bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white outline-none rounded-xl px-2.5 py-1.5 text-xs w-24 transition" />
+            <select id="sortSelect" onchange="applyFiltersAndRender()" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 outline-none">
               <option value="score_desc">Sort: Highest Score</option>
               <option value="rent_asc">Sort: Lowest Effective Rent</option>
               <option value="rent_desc">Sort: Highest Rent</option>
+              <option value="showing_asc">Sort: Soonest Showing</option>
               <option value="beds_desc">Sort: Most Bedrooms</option>
               <option value="micron_asc">Sort: Closest to Micron</option>
               <option value="newest">Sort: Newest Added</option>
             </select>
           </div>
         </div>
-      </div>
-    </section>
 
-    <!-- Zillow-Style Split View: Interactive Map (Left) + Listing Table/Cards (Right) -->
-    <section class="grid lg:grid-cols-12 gap-4 items-start">
-      <!-- Interactive Map Container -->
-      <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden relative">
-        <div class="px-3 py-2 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div class="flex items-center gap-2">
-            <span class="font-semibold text-white">Interactive Rental Map</span>
-            <span class="text-slate-400">Hover pins for details · Click pin to jump to list</span>
+        <!-- Home Type Pills + Quick Attribute Chips + Website Filter Pills -->
+        <div class="grid lg:grid-cols-3 gap-3 pt-2 border-t border-slate-100 text-xs">
+          <div>
+            <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Home Types</div>
+            <div id="filterHomeTypePills" class="flex flex-wrap gap-1.5"></div>
           </div>
-          <div class="flex items-center gap-2">
-            <button id="selectAreaBtn" onclick="toggleAreaSelectMode()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 font-medium">
-              Select Map Area
+          <div>
+            <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Quick Filters</div>
+            <div class="flex flex-wrap gap-1.5">
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                <input type="checkbox" id="filterEligible" onchange="applyFiltersAndRender()" class="accent-emerald-600" />
+                <span>Eligible</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                <input type="checkbox" id="filterFavorites" onchange="applyFiltersAndRender()" class="accent-rose-500" />
+                <span>&#9733; Favorites</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                <input type="checkbox" id="filterShowings" onchange="applyFiltersAndRender()" class="accent-blue-600" />
+                <span>Has Showing</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                <input type="checkbox" id="filterApplied" onchange="applyFiltersAndRender()" class="accent-amber-600" />
+                <span>Applied</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                <input type="checkbox" id="filterDealsOnly" onchange="applyFiltersAndRender()" class="accent-indigo-600" />
+                <span>Deals</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                <input type="checkbox" id="filterYardOnly" onchange="applyFiltersAndRender()" class="accent-emerald-600" />
+                <span>Fenced Yard</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                <input type="checkbox" id="filterLaundryOnly" onchange="applyFiltersAndRender()" class="accent-sky-600" />
+                <span>In-Unit W/D</span>
+              </label>
+            </div>
+          </div>
+          <div>
+            <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Show Websites</div>
+            <div id="filterPlatformPills" class="flex flex-wrap gap-1.5"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Modern Split View: Interactive Map + Listing Cards -->
+      <section class="grid lg:grid-cols-12 gap-4 items-start">
+        <!-- Interactive Modern Map -->
+        <div class="lg:col-span-7 bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs">
+          <div class="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-3">
+              <span class="font-bold text-slate-800">Map View</span>
+              <span class="hidden sm:inline-flex items-center gap-2 text-[11px] text-slate-500">
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>Eligible</span>
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>Showing</span>
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-600"></span>Applied</span>
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="selectAreaBtn" onclick="toggleAreaSelectMode()" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-semibold transition">
+                Select Area to Scrape
+              </button>
+              <button onclick="recenterMapToCriteria()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">
+                Reset Map
+              </button>
+            </div>
+          </div>
+
+          <div class="relative">
+            <div id="rentoraMap" class="w-full h-[670px] z-10"></div>
+
+            <!-- Floating Zillow-style "Show Homes Here" button -->
+            <button
+              id="showHomesHereBtn"
+              onclick="scrapeCurrentMapView()"
+              class="hidden absolute top-4 left-1/2 -translate-x-1/2 z-[500] px-4 py-2 rounded-full bg-slate-900 hover:bg-blue-600 text-white text-xs font-bold shadow-xl border-2 border-white transition"
+            >
+              Show Homes Here (Scrape Map Area)
             </button>
-            <button onclick="recenterMapToCriteria()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300">
-              Reset View
+
+            <div
+              id="areaSelectBanner"
+              class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 z-[500] px-3.5 py-2 rounded-xl bg-slate-900/95 text-white text-xs font-medium shadow-lg"
+            >
+              Click two opposite corners on the map to scrape that custom region.
+            </div>
+          </div>
+        </div>
+
+        <!-- Clean Listing Cards List -->
+        <div class="lg:col-span-5 bg-white border border-slate-200/80 rounded-2xl p-3 flex flex-col h-[716px] shadow-xs">
+          <div class="flex items-center justify-between px-1 pb-2.5 mb-2 border-b border-slate-100">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Listings</h2>
+            <span class="text-[11px] text-slate-400">Click any card to focus on map</span>
+          </div>
+          <div id="listingsGrid" class="space-y-2.5 overflow-y-auto pr-1 flex-1">
+            <div class="text-slate-400 text-sm py-8 text-center">Loading listings...</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SECTION 2: SCRAPE STUDIO (Dedicated Scraping, Criteria & Sources)     -->
+    <!-- ===================================================================== -->
+    <div id="panel-scrape" class="hidden space-y-4">
+      <section class="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
+        <div class="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900">Scrape Studio &amp; Search Criteria</h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Configure where and what Rentora scrapes. Previously captured URLs are automatically skipped, and manual scrapes never send email spam.
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="saveCriteriaAndScrape(false)" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition">
+              Save Criteria
+            </button>
+            <button onclick="saveCriteriaAndScrape(true)" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition">
+              Save &amp; Scrape Location
             </button>
           </div>
         </div>
 
-        <div class="relative">
-          <div id="rentoraMap" class="w-full h-[640px] z-10"></div>
-
-          <!-- Zillow-style floating "Show Homes Here" button when panning/zooming outside active box -->
-          <button
-            id="showHomesHereBtn"
-            onclick="scrapeCurrentMapView()"
-            class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-[500] px-4 py-2 rounded-full bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-xl border-2 border-white transition"
-          >
-            Show Homes Here (Scrape This Map Area)
-          </button>
-
-          <!-- Area-select instruction banner -->
-          <div
-            id="areaSelectBanner"
-            class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-[500] px-3 py-1.5 rounded-lg bg-slate-900/95 border border-sky-500 text-sky-200 text-xs shadow-lg"
-          >
-            Click two corners on the map to select a custom area to scrape.
+        <!-- Location, Radius & Scoring Thresholds -->
+        <div class="grid grid-cols-2 md:grid-cols-6 gap-3 text-xs">
+          <div class="col-span-2">
+            <label class="block font-semibold text-slate-600 mb-1">Target City or ZIP Code</label>
+            <input id="prefLocation" type="text" placeholder="e.g. North San Jose, CA or 95134" class="w-full bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white outline-none rounded-xl px-3 py-2 text-slate-900" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Radius (miles)</label>
+            <input id="prefRadius" type="number" min="1" max="50" value="10" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Max Rent ($/mo)</label>
+            <input id="prefMaxRent" type="number" min="500" step="100" value="4800" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Min Beds / Baths</label>
+            <div class="flex gap-1.5">
+              <input id="prefMinBeds" type="number" min="0" max="6" value="2" class="w-1/2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-slate-900" />
+              <input id="prefMinBaths" type="number" min="1" max="5" step="0.5" value="2.0" class="w-1/2 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-slate-900" />
+            </div>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Toto Weight (lbs)</label>
+            <input id="prefTotoWeight" type="number" min="1" max="150" value="22" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900" />
           </div>
         </div>
-      </div>
 
-      <!-- Sortable & Linked Listing List -->
-      <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-3 flex flex-col h-[685px]">
-        <div class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-800">
-          <h2 class="text-sm font-semibold text-white">Rental Comparison List</h2>
-          <input id="searchTextInput" type="text" placeholder="Search title, street, city..." oninput="applyFiltersAndRender()" class="bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-xs w-48" />
+        <!-- Websites to Scrape & Home Types to Scrape -->
+        <div class="grid md:grid-cols-2 gap-5 pt-2 border-t border-slate-100 text-xs">
+          <div>
+            <div class="font-bold text-slate-700 mb-2">Websites to Scrape</div>
+            <div id="scrapePlatformCheckboxes" class="flex flex-wrap gap-2"></div>
+          </div>
+          <div>
+            <div class="font-bold text-slate-700 mb-2">Home Types to Scrape</div>
+            <div id="scrapeHomeTypeCheckboxes" class="flex flex-wrap gap-2"></div>
+          </div>
         </div>
-        <div id="listingsGrid" class="space-y-2.5 overflow-y-auto pr-1 flex-1">
-          <div class="text-slate-500 text-sm">Loading listings...</div>
-        </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Notifications + Add Custom Websites + 1-Click Bookmarklet -->
-    <section class="grid md:grid-cols-3 gap-4">
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-sm font-semibold text-white">Dashboard Notifications</h2>
-          <button onclick="sendAppliedDigest()" class="text-[11px] px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300">
-            Email Applied Digest
-          </button>
+      <!-- Add New Website + Saved Sources + Bookmarklet -->
+      <section class="grid lg:grid-cols-3 gap-4">
+        <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+          <h3 class="text-sm font-bold text-slate-900">Add New Website / Source</h3>
+          <form onsubmit="addSource(event)" class="space-y-2.5 text-xs">
+            <input id="srcName" required placeholder="Label (e.g. Avalon North SJ)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            <div class="grid grid-cols-2 gap-2">
+              <select id="srcType" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2">
+                <option value="search_url">Website / Search URL</option>
+                <option value="feed_json">JSON Feed URL</option>
+                <option value="gmail_query">Gmail Alert Keyword</option>
+                <option value="watch_folder">Local Watch Folder</option>
+              </select>
+              <input id="srcPlatform" required placeholder="Website Name" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            </div>
+            <input id="srcTarget" required placeholder="https://... or Gmail filter" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            <button type="submit" class="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold transition">
+              Add Website &amp; Enable
+            </button>
+          </form>
         </div>
-        <div id="notificationsList" class="space-y-2 text-xs max-h-56 overflow-y-auto">
-          <div class="text-slate-500">Loading notifications...</div>
-        </div>
-      </div>
 
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <h2 class="text-sm font-semibold text-white">Add Website / Custom Source</h2>
-          <button onclick="seedDefaultSources()" class="text-[11px] px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300">
-            Restore Defaults
-          </button>
+        <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-slate-900">Configured Sources</h3>
+            <div class="flex gap-2">
+              <button onclick="runDeduplicate()" class="text-[11px] font-semibold text-indigo-600 hover:underline">Deduplicate DB</button>
+              <button onclick="seedDefaultSources()" class="text-[11px] font-semibold text-emerald-600 hover:underline">Restore Defaults</button>
+            </div>
+          </div>
+          <div id="sourcesList" class="space-y-1.5 text-xs max-h-56 overflow-y-auto"></div>
         </div>
-        <form onsubmit="addSource(event)" class="grid grid-cols-2 gap-2 text-xs">
-          <input id="srcName" required placeholder="Name (e.g. Avalon North SJ)" class="bg-slate-800 border border-slate-700 rounded px-2 py-1.5 col-span-2" />
-          <select id="srcType" class="bg-slate-800 border border-slate-700 rounded px-2 py-1.5">
-            <option value="search_url">Website / Search URL</option>
-            <option value="feed_json">JSON Feed URL</option>
-            <option value="gmail_query">Gmail Alert Keyword</option>
-            <option value="watch_folder">Local Watch Folder</option>
-          </select>
-          <input id="srcPlatform" required placeholder="Website Name (e.g. Avalon)" class="bg-slate-800 border border-slate-700 rounded px-2 py-1.5" />
-          <input id="srcTarget" required placeholder="https://... or Gmail filter" class="bg-slate-800 border border-slate-700 rounded px-2 py-1.5 col-span-2" />
-          <button type="submit" class="col-span-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded py-1.5 font-semibold">Add Website &amp; Enable Checkbox</button>
-        </form>
-        <div id="sourcesList" class="space-y-1 text-[11px] max-h-36 overflow-y-auto"></div>
-      </div>
 
-      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
-        <h2 class="text-sm font-semibold text-white">1-Click Browser Bookmarklet</h2>
-        <p class="text-xs text-slate-400">
-          Drag this button to your bookmarks bar to send any Zillow, Apartments.com, HotPads, or Facebook Marketplace listing straight to Rentora:
-        </p>
-        <div>
-          <a id="bookmarkletLink" href="#" class="inline-block px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold shadow">
+        <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+          <h3 class="text-sm font-bold text-slate-900">1-Click Browser Bookmarklet</h3>
+          <p class="text-xs text-slate-500 leading-relaxed">
+            Drag this pill onto your browser bookmarks bar. Click it while viewing any listing on Zillow, Apartments.com, HotPads, or Facebook Marketplace to ingest &amp; score it instantly:
+          </p>
+          <a id="bookmarkletLink" href="#" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition">
             Send to Rentora
           </a>
+          <p class="text-[11px] text-slate-400">
+            Batch alert emails only fire during scheduled runs (`--scheduled` or hourly background loop).
+          </p>
         </div>
-        <p class="text-[11px] text-slate-500">
-          Manual pulls and bookmarklet captures never send email spam — consolidated batch emails only fire on scheduled runs.
-        </p>
-      </div>
-    </section>
+      </section>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- SECTION 3: ALERTS & APPLIED TRACKING                                  -->
+    <!-- ===================================================================== -->
+    <div id="panel-alerts" class="hidden space-y-4">
+      <section class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Notifications &amp; Applied Listing Alerts</h2>
+            <p class="text-xs text-slate-500">All new matches and price changes on applied listings appear here.</p>
+          </div>
+          <button onclick="sendAppliedDigest()" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+            Email Applied Matches Digest
+          </button>
+        </div>
+        <div id="notificationsList" class="space-y-2 text-xs"></div>
+      </section>
+    </div>
   </main>
 
-  <!-- Paste / Ingest Modal -->
-  <div id="ingestModal" class="hidden fixed inset-0 bg-black/70 z-40 flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-xl w-full p-5 space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-base font-semibold">Ingest Raw Rental Listing</h3>
-        <button onclick="closeIngestModal()" class="text-slate-400 hover:text-white">&times;</button>
-      </div>
-      <form onsubmit="submitIngest(event)" class="space-y-3 text-sm">
+  <!-- Listing Options & Showing Scheduler Modal -->
+  <div id="manageModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-start justify-between gap-3">
         <div>
-          <label class="block text-xs text-slate-400 mb-1">Listing URL</label>
-          <input id="ingestUrl" required placeholder="https://www.zillow.com/homedetails/..." class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2" />
+          <h3 id="manageTitle" class="text-base font-bold text-slate-900">Manage Listing</h3>
+          <p id="manageSubtitle" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button onclick="closeManageModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+      </div>
+
+      <form onsubmit="submitManageModal(event)" class="space-y-3.5 text-xs">
+        <input type="hidden" id="manageId" />
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Application Status</label>
+            <select id="manageStatus" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 font-medium"></select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Applied Date</label>
+            <input id="manageAppliedDate" type="date" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900" />
+          </div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-blue-50/70 border border-blue-200/80 space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="font-bold text-blue-900">Schedule Showing / Tour Date &amp; Time</label>
+            <button type="button" onclick="clearShowingInput()" class="text-[11px] font-medium text-blue-700 hover:underline">Clear Date</button>
+          </div>
+          <input id="manageShowingAt" type="datetime-local" class="w-full bg-white border border-blue-200 rounded-xl px-3 py-2 text-slate-900 font-medium" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Landlord / Agent Contact</label>
+            <input id="manageContact" type="text" placeholder="Name, phone, or email" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900" />
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Application Portal URL</label>
+            <input id="manageAppUrl" type="url" placeholder="https://..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Tour &amp; Application Notes</label>
+          <textarea id="manageNotes" rows="3" placeholder="Yard check for Toto, parking impressions, lease terms, follow-up items..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900"></textarea>
+        </div>
+
+        <label class="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+          <input id="manageFavorite" type="checkbox" class="accent-rose-500 w-4 h-4" />
+          <span>&#9733; Star as Favorite Contender</span>
+        </label>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" onclick="closeManageModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-sm">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Paste / Ingest Modal -->
+  <div id="ingestModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+    <div class="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">Ingest Raw Rental Listing</h3>
+        <button onclick="closeIngestModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
+      </div>
+      <form onsubmit="submitIngest(event)" class="space-y-3 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-600 mb-1">Listing URL</label>
+          <input id="ingestUrl" required placeholder="https://www.zillow.com/homedetails/..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
         </div>
         <div>
-          <label class="block text-xs text-slate-400 mb-1">Platform</label>
-          <select id="ingestPlatform" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2">
+          <label class="block font-semibold text-slate-600 mb-1">Platform</label>
+          <select id="ingestPlatform" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
             <option>Zillow</option>
             <option>Redfin</option>
             <option>Craigslist</option>
@@ -346,12 +518,12 @@
           </select>
         </div>
         <div>
-          <label class="block text-xs text-slate-400 mb-1">Raw Listing Text</label>
-          <textarea id="ingestText" required rows="7" placeholder="Paste full description, rent, move-in deals (e.g. 1 month free), beds/baths, pet policy, parking, laundry..." class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2"></textarea>
+          <label class="block font-semibold text-slate-600 mb-1">Raw Listing Text</label>
+          <textarea id="ingestText" required rows="7" placeholder="Paste full description, rent, move-in deals (e.g. 1 month free), beds/baths, pet policy, parking, laundry..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2"></textarea>
         </div>
         <div class="flex justify-end gap-2">
-          <button type="button" onclick="closeIngestModal()" class="px-4 py-2 rounded bg-slate-800 text-slate-300">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Parse &amp; Score</button>
+          <button type="button" onclick="closeIngestModal()" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold">Cancel</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold">Parse &amp; Score</button>
         </div>
       </form>
     </div>
@@ -374,6 +546,10 @@
     let savedSources = [];
     let selectedListingId = null;
 
+    // Independent display-filter state (separate from Scrape Studio config!)
+    let displayHomeTypes = new Set(Object.keys(HOME_TYPE_LABELS));
+    let displayPlatforms = new Set(); // empty = show all platforms
+
     // Leaflet map state
     let map = null;
     let markerLayer = null;
@@ -385,12 +561,31 @@
     let activeSearchCenter = [37.3861, -121.9235];
     let activeSearchRadiusMiles = 10;
 
+    function switchTab(tab) {
+      ["explore", "scrape", "alerts"].forEach(name => {
+        document.getElementById(`panel-${name}`).classList.toggle("hidden", name !== tab);
+        const btn = document.getElementById(`tab-${name}`);
+        if (btn) {
+          if (name === tab) {
+            btn.className = "px-3.5 py-1.5 rounded-lg bg-white text-slate-900 shadow-sm transition flex items-center gap-1.5";
+          } else {
+            btn.className = "px-3.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5";
+          }
+        }
+      });
+      if (tab === "explore" && map) {
+        setTimeout(() => map.invalidateSize(), 120);
+      }
+    }
+
     function showToast(msg, ok = true) {
       const el = document.getElementById("toast");
-      el.className = `rounded-lg border px-4 py-3 text-sm ${ok ? "bg-emerald-950/60 border-emerald-700 text-emerald-200" : "bg-rose-950/60 border-rose-700 text-rose-200"}`;
+      el.className = `rounded-xl border px-4 py-3 text-xs font-medium shadow-sm ${
+        ok ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-rose-50 border-rose-200 text-rose-800"
+      }`;
       el.textContent = msg;
       el.classList.remove("hidden");
-      setTimeout(() => el.classList.add("hidden"), 9000);
+      setTimeout(() => el.classList.add("hidden"), 8000);
     }
 
     function escapeHtml(text) {
@@ -404,35 +599,64 @@
       return `$${Math.round(price)}`;
     }
 
+    function formatShowingLabel(isoStr) {
+      if (!isoStr) return "";
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return "";
+      return d.toLocaleString(undefined, {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+    }
+
+    function toDateTimeLocalValue(isoStr) {
+      if (!isoStr) return "";
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return "";
+      const pad = n => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
     function initMap() {
       map = L.map("rentoraMap", { zoomControl: true }).setView(activeSearchCenter, 11);
 
-      // Zero-API-key tile layers (OpenStreetMap Streets + Esri World Street + Esri Satellite)
-      const osmStreets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        attribution: "&copy; OpenStreetMap contributors",
-        maxZoom: 19,
-      });
-      const esriStreets = L.tileLayer(
+      // Modern minimalist Esri Light Gray Canvas (Base + Reference Labels) — zero API key
+      const cleanMinimal = L.layerGroup([
+        L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+          { attribution: "Tiles &copy; Esri", maxZoom: 16 }
+        ),
+        L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          { maxZoom: 16 }
+        ),
+      ]);
+
+      const modernStreets = L.tileLayer(
         "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        {
-          attribution: "Tiles &copy; Esri",
-          maxZoom: 19,
-        }
-      );
-      const esriSatellite = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        {
-          attribution: "Tiles &copy; Esri",
-          maxZoom: 19,
-        }
+        { attribution: "Tiles &copy; Esri", maxZoom: 19 }
       );
 
-      osmStreets.addTo(map);
+      const satelliteHybrid = L.layerGroup([
+        L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          { attribution: "Tiles &copy; Esri", maxZoom: 19 }
+        ),
+        L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+          { maxZoom: 19 }
+        ),
+      ]);
+
+      cleanMinimal.addTo(map);
       L.control.layers(
         {
-          "Streets (OSM)": osmStreets,
-          "Streets (Esri)": esriStreets,
-          "Satellite (Inspect Yards/Parks)": esriSatellite,
+          "Clean Minimal": cleanMinimal,
+          "Modern Streets": modernStreets,
+          "Satellite + Labels": satelliteHybrid,
         },
         null,
         { position: "topright" }
@@ -440,21 +664,14 @@
 
       markerLayer = L.layerGroup().addTo(map);
 
-      // Show Zillow-style "Show Homes Here" button when panning/zooming outside search circle
       map.on("moveend", () => {
         if (areaSelectMode) return;
         const c = map.getCenter();
         const distMeters = map.distance(c, L.latLng(activeSearchCenter[0], activeSearchCenter[1]));
         const thresholdMeters = Math.max(2500, activeSearchRadiusMiles * 1609.34 * 0.45);
-        const btn = document.getElementById("showHomesHereBtn");
-        if (distMeters > thresholdMeters) {
-          btn.classList.remove("hidden");
-        } else {
-          btn.classList.add("hidden");
-        }
+        document.getElementById("showHomesHereBtn").classList.toggle("hidden", distMeters <= thresholdMeters);
       });
 
-      // Custom map area selection (2-click rectangle)
       map.on("click", (e) => {
         if (!areaSelectMode) return;
         if (!areaCornerA) {
@@ -464,9 +681,9 @@
           const bounds = L.latLngBounds(areaCornerA, e.latlng);
           if (customRectLayer) map.removeLayer(customRectLayer);
           customRectLayer = L.rectangle(bounds, {
-            color: "#38bdf8",
+            color: "#2563eb",
             weight: 2,
-            fillOpacity: 0.12,
+            fillOpacity: 0.1,
             dashArray: "6 4",
           }).addTo(map);
 
@@ -477,8 +694,7 @@
           areaSelectMode = false;
           areaCornerA = null;
           document.getElementById("areaSelectBanner").classList.add("hidden");
-          document.getElementById("selectAreaBtn").textContent = "Select Map Area";
-
+          document.getElementById("selectAreaBtn").textContent = "Select Area to Scrape";
           scrapeMapCoords(center.lat, center.lng, radiusMiles);
         }
       });
@@ -490,67 +706,118 @@
       if (searchCircle) map.removeLayer(searchCircle);
       searchCircle = L.circle([lat, lon], {
         radius: radiusMiles * 1609.34,
-        color: "#10b981",
+        color: "#059669",
         weight: 2,
         dashArray: "6 6",
         fillColor: "#10b981",
-        fillOpacity: 0.06,
+        fillOpacity: 0.05,
       }).addTo(map);
       document.getElementById("showHomesHereBtn").classList.add("hidden");
     }
 
     function recenterMapToCriteria() {
       if (!currentPrefs) return;
-      const lat = currentPrefs.center_lat || 37.3861;
-      const lon = currentPrefs.center_lon || -121.9235;
-      drawSearchBoundary(lat, lon, currentPrefs.radius_miles || 10);
+      drawSearchBoundary(currentPrefs.center_lat || 37.3861, currentPrefs.center_lon || -121.9235, currentPrefs.radius_miles || 10);
       map.fitBounds(searchCircle.getBounds(), { padding: [20, 20] });
     }
 
     function toggleAreaSelectMode() {
       areaSelectMode = !areaSelectMode;
       areaCornerA = null;
-      const banner = document.getElementById("areaSelectBanner");
-      const btn = document.getElementById("selectAreaBtn");
-      if (areaSelectMode) {
-        banner.classList.remove("hidden");
-        btn.textContent = "Cancel Area Select";
-      } else {
-        banner.classList.add("hidden");
-        btn.textContent = "Select Map Area";
-      }
+      document.getElementById("areaSelectBanner").classList.toggle("hidden", !areaSelectMode);
+      document.getElementById("selectAreaBtn").textContent = areaSelectMode ? "Cancel Area Select" : "Select Area to Scrape";
     }
 
-    function renderHomeTypeCheckboxes(checkedTypes) {
-      const container = document.getElementById("homeTypeCheckboxes");
-      const set = new Set(checkedTypes || Object.keys(HOME_TYPE_LABELS));
-      container.innerHTML = Object.entries(HOME_TYPE_LABELS).map(([key, label]) => `
-        <label class="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded cursor-pointer">
-          <input type="checkbox" class="ht-checkbox accent-indigo-500" value="${key}" ${set.has(key) ? "checked" : ""} onchange="applyFiltersAndRender()" />
+    /* ---------------- DISPLAY FILTER CONTROLS (Section 1) ---------------- */
+    function renderDisplayFilterPills() {
+      const htContainer = document.getElementById("filterHomeTypePills");
+      htContainer.innerHTML = Object.entries(HOME_TYPE_LABELS).map(([key, label]) => {
+        const active = displayHomeTypes.has(key);
+        return `
+          <button type="button" onclick="toggleDisplayHomeType('${key}')" class="px-2.5 py-1 rounded-full border text-xs font-medium transition ${
+            active ? "bg-slate-900 text-white border-slate-900" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+          }">${label}</button>
+        `;
+      }).join("");
+
+      const allPlats = new Set();
+      allListings.forEach(l => (l.source_platforms || []).forEach(p => allPlats.add(p)));
+      const platContainer = document.getElementById("filterPlatformPills");
+      if (!allPlats.size) {
+        platContainer.innerHTML = `<span class="text-slate-400">All sources</span>`;
+        return;
+      }
+      platContainer.innerHTML = Array.from(allPlats).sort().map(plat => {
+        const active = displayPlatforms.size === 0 || displayPlatforms.has(plat.toLowerCase());
+        return `
+          <button type="button" onclick="toggleDisplayPlatform('${escapeHtml(plat)}')" class="px-2.5 py-1 rounded-full border text-xs font-medium transition ${
+            active ? "bg-emerald-600 text-white border-emerald-600" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+          }">${escapeHtml(plat)}</button>
+        `;
+      }).join("");
+    }
+
+    function toggleDisplayHomeType(key) {
+      if (displayHomeTypes.has(key)) {
+        displayHomeTypes.delete(key);
+      } else {
+        displayHomeTypes.add(key);
+      }
+      renderDisplayFilterPills();
+      applyFiltersAndRender();
+    }
+
+    function toggleDisplayPlatform(plat) {
+      const lower = plat.toLowerCase();
+      const allPlats = Array.from(new Set(allListings.flatMap(l => (l.source_platforms || []).map(p => p.toLowerCase()))));
+      if (displayPlatforms.size === 0) {
+        displayPlatforms = new Set(allPlats);
+      }
+      if (displayPlatforms.has(lower)) {
+        displayPlatforms.delete(lower);
+      } else {
+        displayPlatforms.add(lower);
+      }
+      renderDisplayFilterPills();
+      applyFiltersAndRender();
+    }
+
+    function resetDisplayFilters() {
+      displayHomeTypes = new Set(Object.keys(HOME_TYPE_LABELS));
+      displayPlatforms = new Set();
+      ["filterEligible", "filterFavorites", "filterShowings", "filterApplied", "filterDealsOnly", "filterYardOnly", "filterLaundryOnly"].forEach(id => {
+        document.getElementById(id).checked = false;
+      });
+      document.getElementById("searchTextInput").value = "";
+      document.getElementById("displayMaxRent").value = "";
+      document.getElementById("sortSelect").value = "score_desc";
+      renderDisplayFilterPills();
+      applyFiltersAndRender();
+    }
+
+    /* ---------------- SCRAPE STUDIO CONTROLS (Section 2) ---------------- */
+    function renderScrapeCheckboxes(checkedHomeTypes, checkedPlatforms) {
+      const htSet = new Set(checkedHomeTypes || Object.keys(HOME_TYPE_LABELS));
+      document.getElementById("scrapeHomeTypeCheckboxes").innerHTML = Object.entries(HOME_TYPE_LABELS).map(([key, label]) => `
+        <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer font-medium text-slate-700">
+          <input type="checkbox" class="scrape-ht-cb accent-blue-600" value="${key}" ${htSet.has(key) ? "checked" : ""} />
           <span>${label}</span>
         </label>
       `).join("");
-    }
 
-    function renderPlatformCheckboxes(checkedPlatforms) {
-      const container = document.getElementById("platformCheckboxes");
-      const allPlatforms = new Set(DEFAULT_PLATFORMS);
-      savedSources.forEach(s => { if (s.platform) allPlatforms.add(s.platform); });
-      allListings.forEach(l => (l.source_platforms || []).forEach(p => allPlatforms.add(p)));
-
-      const checkedLower = new Set((checkedPlatforms || []).map(p => p.toLowerCase()));
-      container.innerHTML = Array.from(allPlatforms).map(plat => `
-        <label class="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded cursor-pointer">
-          <input type="checkbox" class="plat-checkbox accent-emerald-500" value="${escapeHtml(plat)}" ${checkedLower.has(plat.toLowerCase()) ? "checked" : ""} onchange="applyFiltersAndRender()" />
+      const allPlats = new Set(DEFAULT_PLATFORMS);
+      savedSources.forEach(s => { if (s.platform) allPlats.add(s.platform); });
+      const platSet = new Set((checkedPlatforms || []).map(p => p.toLowerCase()));
+      document.getElementById("scrapePlatformCheckboxes").innerHTML = Array.from(allPlats).map(plat => `
+        <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer font-medium text-slate-700">
+          <input type="checkbox" class="scrape-plat-cb accent-emerald-600" value="${escapeHtml(plat)}" ${platSet.has(plat.toLowerCase()) ? "checked" : ""} />
           <span>${escapeHtml(plat)}</span>
         </label>
       `).join("");
     }
 
     function getCheckedValues(selector) {
-      return Array.from(document.querySelectorAll(selector))
-        .filter(cb => cb.checked)
-        .map(cb => cb.value);
+      return Array.from(document.querySelectorAll(selector)).filter(cb => cb.checked).map(cb => cb.value);
     }
 
     async function loadPreferences() {
@@ -562,17 +829,13 @@
       document.getElementById("prefMinBeds").value = currentPrefs.min_bedrooms ?? 2;
       document.getElementById("prefMinBaths").value = currentPrefs.min_bathrooms ?? 2.0;
       document.getElementById("prefTotoWeight").value = currentPrefs.toto_weight_lbs ?? 22;
+
       document.getElementById("headerLocationBadge").textContent = `${currentPrefs.location_query} · ${currentPrefs.radius_miles} mi`;
       document.getElementById("headerCriteriaSummary").textContent =
-        `Criteria: Toto (${currentPrefs.toto_weight_lbs} lbs) · Min ${currentPrefs.min_bedrooms}bd/${currentPrefs.min_bathrooms}ba · Budget <= $${Number(currentPrefs.max_monthly_rent).toLocaleString()}/mo · Manual pulls silent (batch emails on schedule)`;
+        `Toto (${currentPrefs.toto_weight_lbs} lbs) · Min ${currentPrefs.min_bedrooms}bd/${currentPrefs.min_bathrooms}ba · Budget <= $${Number(currentPrefs.max_monthly_rent).toLocaleString()}/mo`;
 
-      renderHomeTypeCheckboxes(currentPrefs.home_types);
-      renderPlatformCheckboxes(currentPrefs.enabled_platforms);
-      drawSearchBoundary(
-        currentPrefs.center_lat || 37.3861,
-        currentPrefs.center_lon || -121.9235,
-        currentPrefs.radius_miles || 10
-      );
+      renderScrapeCheckboxes(currentPrefs.home_types, currentPrefs.enabled_platforms);
+      drawSearchBoundary(currentPrefs.center_lat || 37.3861, currentPrefs.center_lon || -121.9235, currentPrefs.radius_miles || 10);
     }
 
     async function saveCriteriaAndScrape(runScrape = false) {
@@ -584,8 +847,8 @@
         min_bathrooms: parseFloat(document.getElementById("prefMinBaths").value) || 2.0,
         toto_weight_lbs: parseFloat(document.getElementById("prefTotoWeight").value) || 22,
         dogs_required: true,
-        home_types: getCheckedValues(".ht-checkbox"),
-        enabled_platforms: getCheckedValues(".plat-checkbox"),
+        home_types: getCheckedValues(".scrape-ht-cb"),
+        enabled_platforms: getCheckedValues(".scrape-plat-cb"),
         schedule_cooldown_minutes: currentPrefs?.schedule_cooldown_minutes || 60,
       };
       const res = await fetch("/api/v1/preferences", {
@@ -599,11 +862,12 @@
       }
       currentPrefs = await res.json();
       drawSearchBoundary(currentPrefs.center_lat, currentPrefs.center_lon, currentPrefs.radius_miles);
-      map.fitBounds(searchCircle.getBounds(), { padding: [20, 20] });
       document.getElementById("headerLocationBadge").textContent = `${currentPrefs.location_query} · ${currentPrefs.radius_miles} mi`;
-      showToast(`Saved criteria for ${currentPrefs.location_query} (${currentPrefs.radius_miles} mi).`);
+      showToast(`Saved scrape criteria for ${currentPrefs.location_query} (${currentPrefs.radius_miles} mi).`);
 
       if (runScrape) {
+        switchTab("explore");
+        map.fitBounds(searchCircle.getBounds(), { padding: [20, 20] });
         await triggerRefresh({
           trigger_source: "manual",
           location_query: currentPrefs.location_query,
@@ -628,41 +892,22 @@
         center_lat: lat,
         center_lon: lon,
         radius_miles: radiusMiles,
-        platforms: getCheckedValues(".plat-checkbox"),
+        platforms: currentPrefs?.enabled_platforms || getCheckedValues(".scrape-plat-cb"),
       });
     }
 
+    /* ---------------- FILTER & RENDER MAP + LIST ---------------- */
     function applyFiltersAndRender() {
-      const checkedHomeTypes = new Set(getCheckedValues(".ht-checkbox"));
-      const checkedPlatforms = new Set(getCheckedValues(".plat-checkbox").map(p => p.toLowerCase()));
       const eligibleOnly = document.getElementById("filterEligible").checked;
+      const favOnly = document.getElementById("filterFavorites").checked;
+      const showingsOnly = document.getElementById("filterShowings").checked;
       const appliedOnly = document.getElementById("filterApplied").checked;
       const dealsOnly = document.getElementById("filterDealsOnly").checked;
       const yardOnly = document.getElementById("filterYardOnly").checked;
       const laundryOnly = document.getElementById("filterLaundryOnly").checked;
       const searchTxt = document.getElementById("searchTextInput").value.trim().toLowerCase();
+      const maxDisplayRent = parseFloat(document.getElementById("displayMaxRent").value) || null;
       const sortBy = document.getElementById("sortSelect").value;
-
-      let filtered = allListings.filter(item => {
-        const p = item.parsed;
-        const s = item.scoring;
-        if (eligibleOnly && !s.is_eligible) return false;
-        if (appliedOnly && !["APPLIED", "WAITLISTED", "TOURED"].includes(item.application_status)) return false;
-        if (dealsOnly && !p.concession_deal) return false;
-        if (yardOnly && !p.has_fenced_yard) return false;
-        if (laundryOnly && p.laundry !== "IN_UNIT") return false;
-        if (checkedHomeTypes.size > 0 && !checkedHomeTypes.has(p.home_type || "OTHER")) return false;
-
-        if (checkedPlatforms.size > 0 && item.source_platforms && item.source_platforms.length > 0) {
-          const matchesPlat = item.source_platforms.some(sp => checkedPlatforms.has(sp.toLowerCase()));
-          if (!matchesPlat) return false;
-        }
-        if (searchTxt) {
-          const hay = `${p.title} ${p.address || ""} ${p.city || ""} ${p.zip_code || ""} ${p.llm_summary || ""}`.toLowerCase();
-          if (!hay.includes(searchTxt)) return false;
-        }
-        return true;
-      });
 
       const activeRent = item => (
         item.parsed.effective_price_monthly && item.parsed.effective_price_monthly < item.parsed.price_monthly
@@ -670,13 +915,39 @@
           : item.parsed.price_monthly
       );
 
+      let filtered = allListings.filter(item => {
+        const p = item.parsed;
+        const s = item.scoring;
+        if (eligibleOnly && !s.is_eligible) return false;
+        if (favOnly && !item.is_favorite) return false;
+        if (showingsOnly && !item.showing_at) return false;
+        if (appliedOnly && !["APPLIED", "WAITLISTED", "TOURED"].includes(item.application_status)) return false;
+        if (dealsOnly && !p.concession_deal) return false;
+        if (yardOnly && !p.has_fenced_yard) return false;
+        if (laundryOnly && p.laundry !== "IN_UNIT") return false;
+        if (maxDisplayRent && activeRent(item) > maxDisplayRent) return false;
+        if (displayHomeTypes.size > 0 && !displayHomeTypes.has(p.home_type || "OTHER")) return false;
+        if (displayPlatforms.size > 0 && item.source_platforms && item.source_platforms.length > 0) {
+          if (!item.source_platforms.some(sp => displayPlatforms.has(sp.toLowerCase()))) return false;
+        }
+        if (searchTxt) {
+          const hay = `${p.title} ${p.address || ""} ${p.city || ""} ${p.zip_code || ""} ${item.user_notes || ""}`.toLowerCase();
+          if (!hay.includes(searchTxt)) return false;
+        }
+        return true;
+      });
+
       filtered.sort((a, b) => {
         if (sortBy === "rent_asc") return activeRent(a) - activeRent(b);
         if (sortBy === "rent_desc") return activeRent(b) - activeRent(a);
+        if (sortBy === "showing_asc") {
+          const ta = a.showing_at ? new Date(a.showing_at).getTime() : 9e15;
+          const tb = b.showing_at ? new Date(b.showing_at).getTime() : 9e15;
+          return ta - tb;
+        }
         if (sortBy === "beds_desc") return (b.parsed.bedrooms - a.parsed.bedrooms) || (b.scoring.score - a.scoring.score);
         if (sortBy === "micron_asc") return (a.walkability.micron_distance_miles ?? 999) - (b.walkability.micron_distance_miles ?? 999);
         if (sortBy === "newest") return new Date(b.created_at) - new Date(a.created_at);
-        // Default: eligible first, then highest score
         if (a.scoring.is_eligible !== b.scoring.is_eligible) return a.scoring.is_eligible ? -1 : 1;
         return b.scoring.score - a.scoring.score;
       });
@@ -684,7 +955,9 @@
       document.getElementById("kpiTotal").textContent = allListings.length;
       document.getElementById("kpiShowing").textContent = filtered.length;
       document.getElementById("kpiEligible").textContent = allListings.filter(x => x.scoring.is_eligible).length;
+      document.getElementById("kpiShowings").textContent = allListings.filter(x => !!x.showing_at).length;
       document.getElementById("kpiApplied").textContent = allListings.filter(x => ["APPLIED", "WAITLISTED", "TOURED"].includes(x.application_status)).length;
+      document.getElementById("kpiFavorites").textContent = allListings.filter(x => x.is_favorite).length;
 
       renderMapMarkers(filtered);
       renderListingCards(filtered);
@@ -700,56 +973,53 @@
         let lon = item.walkability.longitude;
         if (lat == null || lon == null) return;
 
-        // Slight deterministic jitter if two listings share exact same city-center fallback
         const key = `${lat.toFixed(4)},${lon.toFixed(4)}`;
         seenCoords[key] = (seenCoords[key] || 0) + 1;
         if (seenCoords[key] > 1) {
           const angle = seenCoords[key] * 2.39996;
-          lat += Math.cos(angle) * 0.0025;
-          lon += Math.sin(angle) * 0.0025;
+          lat += Math.cos(angle) * 0.0022;
+          lon += Math.sin(angle) * 0.0022;
         }
 
         const p = item.parsed;
         const s = item.scoring;
-        const effRent = (p.effective_price_monthly && p.effective_price_monthly < p.price_monthly)
-          ? p.effective_price_monthly
-          : p.price_monthly;
+        const effRent = (p.effective_price_monthly && p.effective_price_monthly < p.price_monthly) ? p.effective_price_monthly : p.price_monthly;
         const isApplied = ["APPLIED", "WAITLISTED", "TOURED"].includes(item.application_status);
-        const pinClass = isApplied ? "pin-applied" : (s.is_eligible ? "pin-eligible" : "pin-rejected");
+        const pinClass = item.showing_at ? "pin-showing" : (isApplied ? "pin-applied" : (s.is_eligible ? "pin-eligible" : "pin-rejected"));
         const activeClass = item.id === selectedListingId ? "pin-active" : "";
+        const star = item.is_favorite ? "&#9733; " : "";
 
         const icon = L.divIcon({
           className: "",
-          html: `<div class="rentora-pin ${pinClass} ${activeClass}" data-id="${item.id}">${formatShortPrice(effRent)} · ${s.score}</div>`,
-          iconSize: [78, 24],
-          iconAnchor: [39, 12],
+          html: `<div class="rentora-pin ${pinClass} ${activeClass}">${star}${formatShortPrice(effRent)} · ${s.score}</div>`,
+          iconSize: [84, 26],
+          iconAnchor: [42, 13],
         });
 
         const htLabel = HOME_TYPE_LABELS[p.home_type] || "Other";
+        const showingLine = item.showing_at ? `<div class="text-blue-600 font-semibold mt-0.5">Showing: ${escapeHtml(formatShowingLabel(item.showing_at))}</div>` : "";
         const tooltipHtml = `
-          <div class="space-y-1 max-w-[240px]">
-            <div class="font-bold text-white">${escapeHtml(p.title)}</div>
-            <div class="text-emerald-300 font-semibold">
-              $${Number(effRent).toLocaleString()}/mo ${p.concession_deal ? `(${escapeHtml(p.concession_deal)})` : ""}
-            </div>
-            <div class="text-slate-300">
-              Score <strong>${s.score}</strong> · ${p.bedrooms}bd/${p.bathrooms}ba · ${htLabel}
-            </div>
-            <div class="text-slate-400 text-[11px]">
-              ${escapeHtml(p.address || p.city || "South Bay")} · Toto: ${p.dogs_allowed && s.toto_eligible ? "OK" : "NO"}
-            </div>
+          <div class="space-y-0.5 max-w-[240px]">
+            <div class="font-bold text-slate-900">${escapeHtml(p.title)}</div>
+            <div class="text-emerald-700 font-bold">$${Number(effRent).toLocaleString()}/mo ${p.concession_deal ? `<span class="text-indigo-600">(${escapeHtml(p.concession_deal)})</span>` : ""}</div>
+            <div class="text-slate-600">Score <strong>${s.score}</strong> · ${p.bedrooms}bd/${p.bathrooms}ba · ${htLabel}</div>
+            ${showingLine}
+            <div class="text-slate-400 text-[11px]">${escapeHtml(p.address || p.city || "South Bay")} · Toto: ${p.dogs_allowed && s.toto_eligible ? "OK" : "NO"}</div>
           </div>
         `;
 
         const firstUrl = (item.source_urls && item.source_urls[0]) ? item.source_urls[0] : "#";
         const popupHtml = `
-          <div style="min-width:210px;font-family:system-ui,sans-serif;font-size:12px;">
-            <strong>${escapeHtml(p.title)}</strong><br/>
+          <div style="min-width:220px;font-family:Inter,sans-serif;font-size:12px;">
+            <strong style="color:#0f172a;">${escapeHtml(p.title)}</strong><br/>
             <span style="color:#059669;font-weight:700;">$${Number(effRent).toLocaleString()}/mo</span>
             · Score <strong>${s.score}</strong> · ${p.bedrooms}bd/${p.bathrooms}ba · ${htLabel}<br/>
-            <span style="color:#64748b;">${escapeHtml(p.address || "")} ${escapeHtml(p.city || "")}</span><br/>
-            ${p.deal_reasoning ? `<div style="margin-top:4px;color:#4f46e5;"><em>${escapeHtml(p.deal_reasoning)}</em></div>` : ""}
-            <a href="${escapeHtml(firstUrl)}" target="_blank" style="display:inline-block;margin-top:6px;color:#0284c7;font-weight:600;">Open Original Listing &nearr;</a>
+            <span style="color:#64748b;">${escapeHtml(p.address || "")} ${escapeHtml(p.city || "")}</span>
+            ${item.showing_at ? `<div style="margin-top:4px;color:#2563eb;font-weight:600;">Showing: ${escapeHtml(formatShowingLabel(item.showing_at))}</div>` : ""}
+            <div style="margin-top:8px;display:flex;gap:10px;">
+              <a href="${escapeHtml(firstUrl)}" target="_blank" style="color:#2563eb;font-weight:600;">Open Listing &nearr;</a>
+              <button onclick="openManageModal(${item.id})" style="color:#0f172a;font-weight:600;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:2px 8px;cursor:pointer;">Schedule / Edit</button>
+            </div>
           </div>
         `;
 
@@ -778,7 +1048,6 @@
       document.querySelectorAll(".listing-card").forEach(el => el.classList.remove("card-selected"));
       const card = document.getElementById(`card-${id}`);
       if (card) card.classList.add("card-selected");
-
       const marker = markersById[id];
       if (marker) {
         map.setView(marker.getLatLng(), Math.max(map.getZoom(), 14), { animate: true });
@@ -789,7 +1058,7 @@
     function renderListingCards(listings) {
       const container = document.getElementById("listingsGrid");
       if (!listings.length) {
-        container.innerHTML = `<div class="text-slate-500 text-xs py-6 text-center">No listings match these filters. Try checking more Home Types/Websites or clicking "Scrape".</div>`;
+        container.innerHTML = `<div class="text-slate-400 text-xs py-10 text-center">No listings match these display filters. Try clicking "Reset Filters" or scrape more areas in Scrape Studio.</div>`;
         return;
       }
 
@@ -798,83 +1067,170 @@
         const s = item.scoring;
         const w = item.walkability;
         const htLabel = HOME_TYPE_LABELS[p.home_type] || "Other";
-        const badge = s.is_eligible
-          ? `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-semibold">Score ${s.score}</span>`
-          : `<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[11px] font-semibold">REJECTED</span>`;
-        const dealBadge = p.concession_deal
-          ? `<span class="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[11px] font-semibold">DEAL</span>`
+        const scoreBadge = s.is_eligible
+          ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">Score ${s.score}</span>`
+          : `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[11px] font-semibold">Ineligible</span>`;
+        const statusColor = ["APPLIED", "WAITLISTED", "TOURED"].includes(item.application_status)
+          ? "bg-amber-50 text-amber-700 border-amber-200"
+          : "bg-slate-50 text-slate-600 border-slate-200";
+        const showingBadge = item.showing_at
+          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-semibold">Showing: ${escapeHtml(formatShowingLabel(item.showing_at))}</span>`
           : "";
         const priceDisplay = p.effective_price_monthly && p.effective_price_monthly < p.price_monthly
-          ? `<span class="line-through text-slate-500">$${Number(p.price_monthly).toLocaleString()}</span> <strong class="text-emerald-300">$${Number(p.effective_price_monthly).toLocaleString(undefined, {maximumFractionDigits: 0})}/mo net</strong>`
-          : `<strong class="text-slate-100">$${Number(p.price_monthly).toLocaleString()}/mo</strong>`;
-        const statusOpts = STATUS_OPTIONS.map(st => `<option value="${st}" ${item.application_status === st ? "selected" : ""}>${st}</option>`).join("");
-        const urlLinks = item.source_urls.map((u, idx) => `<a href="${escapeHtml(u)}" target="_blank" onclick="event.stopPropagation()" class="text-sky-400 hover:underline text-[11px]">${escapeHtml(item.source_platforms[idx] || "Source")} &#8599;</a>`).join(" · ");
+          ? `<span class="line-through text-slate-400 font-normal">$${Number(p.price_monthly).toLocaleString()}</span> <span class="text-emerald-700 font-extrabold">$${Number(p.effective_price_monthly).toLocaleString(undefined, {maximumFractionDigits: 0})}/mo</span>`
+          : `<span class="text-slate-900 font-extrabold">$${Number(p.price_monthly).toLocaleString()}/mo</span>`;
+        const urlLinks = item.source_urls.map((u, idx) => `<a href="${escapeHtml(u)}" target="_blank" onclick="event.stopPropagation()" class="text-blue-600 hover:underline font-medium text-[11px]">${escapeHtml(item.source_platforms[idx] || "Source")} &#8599;</a>`).join(" · ");
 
         return `
-          <div id="card-${item.id}" onclick="focusListingOnMap(${item.id})" class="listing-card border border-slate-800 bg-slate-950/80 hover:border-slate-600 rounded-xl p-3 space-y-2 cursor-pointer transition ${item.id === selectedListingId ? "card-selected" : ""}">
+          <div id="card-${item.id}" onclick="focusListingOnMap(${item.id})" class="listing-card border border-slate-200/90 bg-white hover:border-slate-300 hover:shadow-sm rounded-2xl p-3.5 space-y-2 cursor-pointer transition ${item.id === selectedListingId ? "card-selected" : ""}">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <h3 class="font-semibold text-xs text-white truncate max-w-[230px]" title="${escapeHtml(p.title)}">${escapeHtml(p.title)}</h3>
-                  ${badge}
-                  <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">${htLabel}</span>
-                  ${dealBadge}
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <button onclick="event.stopPropagation(); toggleFavorite(${item.id}, ${!item.is_favorite})" title="Toggle Favorite" class="text-base leading-none ${item.is_favorite ? "text-rose-500" : "text-slate-300 hover:text-rose-400"}">
+                    ${item.is_favorite ? "&#9733;" : "&#9734;"}
+                  </button>
+                  <h3 class="font-bold text-xs text-slate-900 truncate max-w-[230px]" title="${escapeHtml(p.title)}">${escapeHtml(p.title)}</h3>
+                  ${scoreBadge}
+                  <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold">${htLabel}</span>
                 </div>
-                <div class="text-[11px] text-slate-400 mt-0.5">
-                  ${priceDisplay} · ${p.bedrooms}bd/${p.bathrooms}ba ${p.square_feet ? `· ${p.square_feet}sf` : ""} · ${escapeHtml(p.city || "South Bay")}
+                <div class="text-xs text-slate-600 mt-1">
+                  ${priceDisplay} · ${p.bedrooms}bd / ${p.bathrooms}ba ${p.square_feet ? `· ${p.square_feet.toLocaleString()} sf` : ""} · ${escapeHtml(p.city || "South Bay")}
                 </div>
               </div>
-              <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
-                <select id="status-${item.id}" class="bg-slate-800 border border-slate-700 rounded px-1.5 py-0.5 text-[11px]">${statusOpts}</select>
-                <button onclick="saveApplication(${item.id})" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-emerald-300">Save</button>
+              <div class="flex flex-col items-end gap-1 shrink-0" onclick="event.stopPropagation()">
+                <span class="px-2 py-0.5 rounded-full border text-[10px] font-bold ${statusColor}">${escapeHtml(item.application_status)}</span>
+                <button onclick="openManageModal(${item.id})" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-blue-600 text-white text-[11px] font-semibold transition">
+                  ${item.showing_at ? "Edit Tour" : "Manage / Tour"}
+                </button>
               </div>
             </div>
 
-            ${p.deal_reasoning ? `<div class="text-[11px] rounded bg-indigo-950/40 border border-indigo-800/50 px-2 py-1 text-indigo-200"><strong>Deal:</strong> ${escapeHtml(p.deal_reasoning)}</div>` : ""}
+            ${showingBadge ? `<div>${showingBadge}</div>` : ""}
+            ${p.deal_reasoning ? `<div class="text-[11px] rounded-xl bg-indigo-50 border border-indigo-200/80 px-2.5 py-1.5 text-indigo-800"><strong>Deal:</strong> ${escapeHtml(p.deal_reasoning)}</div>` : ""}
 
-            <div class="flex flex-wrap gap-1.5 text-[10px]">
-              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">Toto: ${p.dogs_allowed && s.toto_eligible ? "OK" : "NO"}</span>
-              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">Yard: ${p.has_fenced_yard ? "Fenced" : "No"}</span>
-              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">W/D: ${escapeHtml(p.laundry)}</span>
-              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">Park: ${escapeHtml(p.parking)}</span>
-              ${w.micron_distance_miles !== null ? `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">Micron ${w.micron_distance_miles}mi</span>` : ""}
+            <div class="flex flex-wrap gap-1.5 text-[10px] font-medium">
+              <span class="px-2 py-0.5 rounded-md ${p.dogs_allowed && s.toto_eligible ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}">Toto: ${p.dogs_allowed && s.toto_eligible ? "OK" : "NO"}</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">Yard: ${p.has_fenced_yard ? "Fenced" : "No"}</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">W/D: ${escapeHtml(p.laundry)}</span>
+              <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">Park: ${escapeHtml(p.parking)}</span>
+              ${w.micron_distance_miles !== null ? `<span class="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700">Micron ${w.micron_distance_miles} mi</span>` : ""}
             </div>
 
-            ${s.rejection_reasons.length ? `<div class="text-[11px] text-rose-300">${escapeHtml(s.rejection_reasons.join(" | "))}</div>` : ""}
+            ${item.user_notes ? `<div class="text-[11px] text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1 border border-slate-100">${escapeHtml(item.user_notes)}</div>` : ""}
+            ${s.rejection_reasons.length ? `<div class="text-[11px] text-rose-600 font-medium">${escapeHtml(s.rejection_reasons.join(" · "))}</div>` : ""}
 
-            <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70" onclick="event.stopPropagation()">
-              <input id="notes-${item.id}" value="${escapeHtml(item.user_notes || "")}" placeholder="Notes..." class="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-[11px] text-slate-200" />
-              <div class="shrink-0">${urlLinks}</div>
+            <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[11px]" onclick="event.stopPropagation()">
+              <div class="text-slate-400 truncate">${escapeHtml(p.address || "")}</div>
+              <div class="shrink-0 flex items-center gap-2">
+                ${item.application_url ? `<a href="${escapeHtml(item.application_url)}" target="_blank" class="text-amber-600 font-semibold hover:underline">Apply Portal &#8599;</a>` : ""}
+                ${urlLinks}
+              </div>
             </div>
           </div>
         `;
       }).join("");
     }
 
+    /* ---------------- MANAGE / SHOWING SCHEDULER MODAL ---------------- */
+    function openManageModal(id) {
+      const item = allListings.find(x => x.id === id);
+      if (!item) return;
+      document.getElementById("manageId").value = id;
+      document.getElementById("manageTitle").textContent = item.parsed.title;
+      document.getElementById("manageSubtitle").textContent =
+        `${item.parsed.address || ""} ${item.parsed.city || ""} · $${Number(item.parsed.price_monthly).toLocaleString()}/mo · Score ${item.scoring.score}`;
+
+      const statusSel = document.getElementById("manageStatus");
+      statusSel.innerHTML = STATUS_OPTIONS.map(st => `<option value="${st}" ${item.application_status === st ? "selected" : ""}>${st}</option>`).join("");
+
+      document.getElementById("manageAppliedDate").value = item.applied_at ? item.applied_at.slice(0, 10) : "";
+      document.getElementById("manageShowingAt").value = toDateTimeLocalValue(item.showing_at);
+      document.getElementById("manageContact").value = item.contact_info || "";
+      document.getElementById("manageAppUrl").value = item.application_url || "";
+      document.getElementById("manageNotes").value = item.user_notes || "";
+      document.getElementById("manageFavorite").checked = !!item.is_favorite;
+      document.getElementById("manageModal").classList.remove("hidden");
+    }
+
+    function closeManageModal() {
+      document.getElementById("manageModal").classList.add("hidden");
+    }
+
+    function clearShowingInput() {
+      document.getElementById("manageShowingAt").value = "";
+    }
+
+    async function submitManageModal(e) {
+      e.preventDefault();
+      const id = document.getElementById("manageId").value;
+      const showingVal = document.getElementById("manageShowingAt").value;
+      const appliedVal = document.getElementById("manageAppliedDate").value;
+
+      const body = {
+        application_status: document.getElementById("manageStatus").value,
+        user_notes: document.getElementById("manageNotes").value,
+        contact_info: document.getElementById("manageContact").value,
+        application_url: document.getElementById("manageAppUrl").value,
+        is_favorite: document.getElementById("manageFavorite").checked,
+        showing_at: showingVal ? new Date(showingVal).toISOString() : null,
+        clear_showing: !showingVal,
+        applied_at: appliedVal ? new Date(`${appliedVal}T12:00:00Z`).toISOString() : null,
+      };
+
+      const res = await fetch(`/api/v1/listings/${id}/application`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        closeManageModal();
+        showToast("Updated listing status, showing schedule & notes.");
+        await loadListings();
+      } else {
+        showToast("Failed to update listing.", false);
+      }
+    }
+
+    async function toggleFavorite(id, nextVal) {
+      const res = await fetch(`/api/v1/listings/${id}/application`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_favorite: nextVal }),
+      });
+      if (res.ok) {
+        await loadListings();
+      }
+    }
+
+    /* ---------------- DATA LOADERS & ACTIONS ---------------- */
     async function loadListings() {
       const res = await fetch("/api/v1/listings");
       allListings = await res.json();
-      if (currentPrefs) renderPlatformCheckboxes(currentPrefs.enabled_platforms);
+      renderDisplayFilterPills();
       applyFiltersAndRender();
     }
 
     async function loadNotifications() {
       const res = await fetch("/api/v1/notifications");
       const rows = await res.json();
-      document.getElementById("kpiAlerts").textContent = rows.filter(r => !r.is_read).length;
+      const unreadCount = rows.filter(r => !r.is_read).length;
+      document.getElementById("kpiAlerts").textContent = unreadCount;
+      const badge = document.getElementById("navAlertBadge");
+      badge.textContent = unreadCount;
+      badge.classList.toggle("hidden", unreadCount === 0);
 
       const list = document.getElementById("notificationsList");
       if (!rows.length) {
-        list.innerHTML = `<div class="text-slate-500">No alerts yet.</div>`;
+        list.innerHTML = `<div class="text-slate-400 py-4 text-center">No alerts yet.</div>`;
         return;
       }
-      list.innerHTML = rows.slice(0, 10).map(n => `
-        <div class="flex items-start justify-between gap-2 rounded border px-2.5 py-1.5 ${n.is_read ? "border-slate-800 bg-slate-950/40 text-slate-400" : "border-sky-700/60 bg-sky-950/30 text-slate-100"}">
-          <div class="min-w-0">
-            <div class="font-semibold truncate">${escapeHtml(n.title)} ${n.email_sent ? '<span class="text-[10px] text-emerald-400">(Emailed)</span>' : ""}</div>
-            <div class="text-[11px] opacity-90">${escapeHtml(n.message)}</div>
+      list.innerHTML = rows.slice(0, 30).map(n => `
+        <div class="flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 ${n.is_read ? "border-slate-200 bg-slate-50 text-slate-500" : "border-blue-200 bg-blue-50/60 text-slate-900"}">
+          <div>
+            <div class="font-bold">${escapeHtml(n.title)} ${n.email_sent ? '<span class="text-[10px] text-emerald-600 font-semibold">(Batch Emailed)</span>' : ""}</div>
+            <div class="text-xs mt-0.5 opacity-90">${escapeHtml(n.message)}</div>
           </div>
-          ${n.is_read ? "" : `<button onclick="markRead(${n.id})" class="text-[10px] text-sky-300 hover:underline shrink-0">Dismiss</button>`}
+          ${n.is_read ? "" : `<button onclick="markRead(${n.id})" class="text-xs font-semibold text-blue-600 hover:underline shrink-0">Dismiss</button>`}
         </div>
       `).join("");
     }
@@ -884,18 +1240,19 @@
       savedSources = await res.json();
       const el = document.getElementById("sourcesList");
       if (!savedSources.length) {
-        el.innerHTML = `<div class="text-slate-500">No sources saved yet.</div>`;
+        el.innerHTML = `<div class="text-slate-400">No sources saved yet.</div>`;
         return;
       }
       el.innerHTML = savedSources.map(s => `
-        <div class="flex items-center justify-between gap-2 bg-slate-950/60 border border-slate-800 rounded px-2 py-1">
+        <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-1.5">
           <div class="truncate">
-            <span class="font-semibold text-slate-200">${escapeHtml(s.platform)}</span>: ${escapeHtml(s.name)}
+            <span class="font-bold text-slate-800">${escapeHtml(s.platform)}</span>
+            <span class="text-slate-500">· ${escapeHtml(s.name)}</span>
           </div>
-          <button onclick="deleteSource(${s.id})" class="text-rose-400 hover:text-rose-300 shrink-0">Remove</button>
+          <button onclick="deleteSource(${s.id})" class="text-rose-600 hover:text-rose-700 font-semibold shrink-0">Remove</button>
         </div>
       `).join("");
-      if (currentPrefs) renderPlatformCheckboxes(currentPrefs.enabled_platforms);
+      if (currentPrefs) renderScrapeCheckboxes(currentPrefs.home_types, currentPrefs.enabled_platforms);
     }
 
     async function triggerRefresh(customPayload = null) {
@@ -906,9 +1263,9 @@
       try {
         const body = customPayload || {
           trigger_source: "manual",
-          location_query: document.getElementById("prefLocation").value.trim() || null,
-          radius_miles: parseFloat(document.getElementById("prefRadius").value) || null,
-          platforms: getCheckedValues(".plat-checkbox"),
+          location_query: currentPrefs?.location_query || null,
+          radius_miles: currentPrefs?.radius_miles || null,
+          platforms: currentPrefs?.enabled_platforms || null,
         };
         const res = await fetch("/api/v1/refresh", {
           method: "POST",
@@ -916,13 +1273,10 @@
           body: JSON.stringify(body),
         });
         const data = await res.json();
-        if (data.skipped_reason) {
-          showToast(data.skipped_reason);
-        } else {
-          showToast(
-            `Manual pull (${data.location_label || "South Bay"}): ${data.new_listings} new, ${data.duplicates_merged} duplicates merged, ${data.alerts_created} dashboard alert(s) (no email sent on manual pulls).`
-          );
-        }
+        showToast(
+          data.skipped_reason ||
+          `Manual pull (${data.location_label || "South Bay"}): ${data.new_listings} new, ${data.duplicates_merged} merged, ${data.alerts_created} alert(s).`
+        );
         await Promise.all([loadListings(), loadNotifications(), loadSources()]);
       } catch (err) {
         showToast(`Refresh failed: ${err}`, false);
@@ -932,20 +1286,11 @@
       }
     }
 
-    async function saveApplication(id) {
-      const status = document.getElementById(`status-${id}`).value;
-      const notes = document.getElementById(`notes-${id}`).value;
-      const res = await fetch(`/api/v1/listings/${id}/application`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ application_status: status, user_notes: notes }),
-      });
-      if (res.ok) {
-        showToast(`Updated listing #${id} -> ${status}`);
-        await loadListings();
-      } else {
-        showToast("Failed to update application status", false);
-      }
+    async function runDeduplicate() {
+      const res = await fetch("/api/v1/listings/deduplicate", { method: "POST" });
+      const data = await res.json();
+      showToast(`Merged ${data.duplicates_merged} duplicate listing(s).`);
+      await loadListings();
     }
 
     async function markRead(id) {
@@ -962,7 +1307,7 @@
     async function syncSheets() {
       const res = await fetch("/api/v1/sheets/sync?pull_notes=true", { method: "POST" });
       const data = await res.json();
-      showToast(data.synced ? "Synced listings & applications to Google Sheets." : "Sheets sync skipped.", data.synced);
+      showToast(data.synced ? "Synced listings & showings to Google Sheets." : "Sheets sync skipped.", data.synced);
     }
 
     async function addSource(e) {
@@ -971,7 +1316,7 @@
       const body = {
         name: document.getElementById("srcName").value.trim(),
         source_type: document.getElementById("srcType").value,
-        platform: platform,
+        platform,
         target: document.getElementById("srcTarget").value.trim(),
         enabled: true,
       };
@@ -990,10 +1335,10 @@
             body: JSON.stringify(currentPrefs),
           });
         }
-        showToast(`Added website '${platform}' and checked it for scraping.`);
+        showToast(`Added website '${platform}' and enabled it in Scrape Studio.`);
         await loadSources();
       } else {
-        showToast("Failed to add source", false);
+        showToast("Failed to add source.", false);
       }
     }
 
@@ -1029,10 +1374,10 @@
         const data = await res.json();
         closeIngestModal();
         e.target.reset();
-        showToast(`${data.is_duplicate_merge ? "Merged duplicate" : "Ingested"}: ${data.listing.parsed.title} (Score ${data.listing.scoring.score})`);
+        showToast(`${data.is_duplicate_merge ? "Merged" : "Ingested"}: ${data.listing.parsed.title} (Score ${data.listing.scoring.score})`);
         await Promise.all([loadListings(), loadNotifications()]);
       } else {
-        showToast("Failed to parse listing", false);
+        showToast("Failed to parse listing.", false);
       }
     }
 

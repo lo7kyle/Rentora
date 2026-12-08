@@ -296,18 +296,33 @@ def update_listing_application(
     db: Session = Depends(get_db),
     cfg: Settings = Depends(get_settings),
 ) -> ListingRecord:
-    """Update application status, applied date, and Kyle/Cindy notes for a listing."""
+    """Update application status, showing date/time, favorite flag, contact, and notes."""
     row = db.query(SilverListing).filter(SilverListing.id == listing_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Listing not found")
 
-    row.application_status = update.application_status.value
+    if update.application_status is not None:
+        row.application_status = update.application_status.value
     if update.user_notes is not None:
         row.user_notes = update.user_notes
+    if update.is_favorite is not None:
+        row.is_favorite = update.is_favorite
+    if update.contact_info is not None:
+        row.contact_info = update.contact_info.strip() or None
+    if update.application_url is not None:
+        row.application_url = update.application_url.strip() or None
+
+    if update.clear_showing:
+        row.showing_at = None
+    elif update.showing_at is not None:
+        row.showing_at = update.showing_at
 
     if update.applied_at is not None:
         row.applied_at = update.applied_at
-    elif update.application_status == ApplicationStatus.APPLIED and row.applied_at is None:
+    elif (
+        update.application_status == ApplicationStatus.APPLIED
+        and row.applied_at is None
+    ):
         row.applied_at = datetime.now(timezone.utc)
 
     db.commit()

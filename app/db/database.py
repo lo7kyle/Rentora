@@ -53,6 +53,10 @@ def init_db(target_engine=None) -> None:
             "effective_price_monthly": "FLOAT",
             "deal_reasoning": "TEXT",
             "home_type": "VARCHAR(32) DEFAULT 'OTHER'",
+            "showing_at": "DATETIME",
+            "is_favorite": "BOOLEAN DEFAULT 0",
+            "contact_info": "VARCHAR(255)",
+            "application_url": "VARCHAR(1024)",
         }
         with active_engine.begin() as conn:
             for col_name, col_type in migrations.items():
