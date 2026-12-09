@@ -100,7 +100,12 @@ def test_high_scoring_north_sj_house_with_all_bonuses() -> None:
         latitude=37.39,
         longitude=-121.93,
         micron_distance_miles=1.2,
+        micron_drive_minutes=4,
         in_north_san_jose_focus=True,
+        is_preferred_area=True,
+        neighborhood_tier="Preferred",
+        neighborhood_note="Preferred: North San Jose / Rivermark",
+        road_type="residential",
         nearby_parks=["River Oaks Park (0.4 mi)"],
         nearest_park_name="River Oaks Park",
         nearest_park_distance_miles=0.4,
@@ -117,10 +122,46 @@ def test_high_scoring_north_sj_house_with_all_bonuses() -> None:
     assert scored.score_breakdown["fenced_yard_bonus"] == 20
     assert scored.score_breakdown["dedicated_parking_bonus"] == 10
     assert scored.score_breakdown["in_unit_laundry_bonus"] == 10
-    assert scored.score_breakdown["micron_proximity_bonus"] == 10
+    assert scored.score_breakdown["micron_commute_score"] == 15
+    assert scored.score_breakdown["preferred_area_bonus"] == 12
+    assert scored.score_breakdown["road_type_bonus"] == 6
     assert scored.score_breakdown["walkable_park_bonus"] == 10
     assert scored.score_breakdown["rent_efficiency_score"] > 0
-    assert scored.score >= 125
+    assert scored.score >= 145
+
+
+def test_preferred_area_vs_avoided_area_and_heavy_commute_penalty() -> None:
+    cfg = _base_settings()
+    south_sj = ParsedRentalListing(
+        title="Silver Creek 3bd House",
+        address="5800 Silver Creek Valley Rd",
+        city="San Jose",
+        state="CA",
+        zip_code="95138",
+        price_monthly=4300.0,
+        bedrooms=3,
+        bathrooms=2.0,
+        dogs_allowed=True,
+        has_fenced_yard=True,
+        laundry=LaundryType.IN_UNIT,
+        parking=ParkingType.GARAGE,
+        llm_summary="South San Jose house.",
+    )
+    south_walk = WalkabilityAssessment(
+        latitude=37.26,
+        longitude=-121.79,
+        micron_distance_miles=14.5,
+        micron_drive_minutes=45,
+        is_preferred_area=False,
+        neighborhood_tier="Not Preferred",
+        neighborhood_note="South San Jose (farther from Micron)",
+        road_type="main_road",
+    )
+    scored = ScoredRentalListing(south_sj, walkability=south_walk, settings=cfg)
+    assert scored.is_eligible is True
+    assert scored.score_breakdown["preferred_area_bonus"] == 0
+    assert scored.score_breakdown["micron_commute_score"] == -25
+    assert scored.score_breakdown["road_type_bonus"] == -8
 
 
 def test_concession_deal_brings_base_rent_under_budget_with_reasoning() -> None:

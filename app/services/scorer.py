@@ -181,15 +181,36 @@ class ScoredRentalListing:
         else:
             breakdown["move_in_deal_bonus"] = 0
 
-        # Geospatial: North San Jose / Micron Proximity & Walkable Park Check
-        micron_bonus = 0
+        # Geospatial: Heavy Micron Commute Scale, Preferred Area Boost (0 for avoided), Road Type & Park
+        commute_score = 0
+        preferred_area_bonus = 0
+        road_type_bonus = 0
         park_bonus = 0
+
         if self.walkability is not None:
             dist = self.walkability.micron_distance_miles
-            if self.walkability.in_north_san_jose_focus or (dist is not None and dist <= 5.0):
-                micron_bonus = 10
-            elif dist is not None and dist <= 10.0:
-                micron_bonus = 5
+            if dist is not None:
+                if dist <= 4.0:
+                    commute_score = 15
+                elif dist <= 7.0:
+                    commute_score = 8
+                elif dist <= 10.0:
+                    commute_score = 0
+                elif dist <= 13.0:
+                    commute_score = -15
+                else:
+                    commute_score = -25
+            elif self.walkability.in_north_san_jose_focus:
+                commute_score = 15
+
+            # Preferred areas (North SJ/Rivermark, North Santa Clara, Sunnyvale, Milpitas,
+            # Cupertino, Campbell, Mountain View) get +12; non-preferred / avoided areas get 0.
+            preferred_area_bonus = 12 if self.walkability.is_preferred_area else 0
+
+            if self.walkability.road_type == "residential":
+                road_type_bonus = 6
+            elif self.walkability.road_type == "main_road":
+                road_type_bonus = -8
 
             safety_text = self.walkability.safety_assessment.lower()
             if "red flag" in safety_text or "unsafe" in safety_text:
@@ -198,12 +219,19 @@ class ScoredRentalListing:
                 park_bonus = 10
         else:
             city_lower = (self.listing.city or "").lower()
-            if "north san jose" in city_lower or (self.listing.zip_code in {"95131", "95134"}):
-                micron_bonus = 10
-            elif any(c in city_lower for c in ("san jose", "santa clara", "milpitas")):
-                micron_bonus = 5
+            if "north san jose" in city_lower or (self.listing.zip_code in {"95131", "95134", "95054"}):
+                commute_score = 15
+                preferred_area_bonus = 12
+            elif any(
+                c in city_lower
+                for c in ("santa clara", "sunnyvale", "milpitas", "cupertino", "campbell", "mountain view")
+            ):
+                commute_score = 8
+                preferred_area_bonus = 12
 
-        breakdown["micron_proximity_bonus"] = micron_bonus
+        breakdown["micron_commute_score"] = commute_score
+        breakdown["preferred_area_bonus"] = preferred_area_bonus
+        breakdown["road_type_bonus"] = road_type_bonus
         breakdown["walkable_park_bonus"] = park_bonus
 
         self.score_breakdown = breakdown

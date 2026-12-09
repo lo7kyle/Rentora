@@ -31,7 +31,14 @@ from app.schemas import (
     SearchPreferencesSchema,
 )
 from app.services.deduplicator import deduplicate_existing_listings
-from app.services.geo import geocode_location
+from app.services.geo import (
+    classify_neighborhood_zone,
+    classify_road_type,
+    estimate_drive_minutes,
+    geocode_location,
+    haversine_miles,
+)
+from app.services.scorer import ScoredRentalListing
 from app.services.ingestor import (
     ingest_raw_listing,
     run_quick_refresh,
@@ -275,6 +282,75 @@ def run_existing_deduplication(
     if merged and cfg.auto_sync_sheets:
         sync_listings_to_sheet(db, settings=cfg)
     return {"duplicates_merged": merged}
+
+
+@app.post("/api/v1/listings/rescore", tags=["Listings"])
+def rescore_all_listings(
+    db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, int]:
+    """Re-evaluate neighborhood zones, road types, Micron commute, and scores for all listings."""
+    from app.schemas import ParsedRentalListing, WalkabilityAssessment
+
+    rows = db.query(SilverListing).all()
+    for row in rows:
+        walk_dict = json.loads(row.walkability_json or "{}")
+        walk = WalkabilityAssessment.model_validate(walk_dict)
+        if walk.latitude is not None and walk.longitude is not None:
+            walk.micron_distance_miles = haversine_miles(
+                walk.latitude, walk.longitude, cfg.micron_lat, cfg.micron_lon
+            )
+            walk.micron_drive_minutes = estimate_drive_minutes(walk.micron_distance_miles)
+        elif row.micron_distance_miles is not None:
+            walk.micron_distance_miles = row.micron_distance_miles
+            walk.micron_drive_minutes = estimate_drive_minutes(row.micron_distance_miles)
+
+        is_pref, tier, note = classify_neighborhood_zone(
+            row.city, row.zip_code, walk.latitude, walk.longitude, row.llm_summary
+        )
+        walk.is_preferred_area = is_pref
+        walk.neighborhood_tier = tier
+        walk.neighborhood_note = note
+        walk.road_type = classify_road_type(row.address, row.llm_summary)
+
+        parsed = ParsedRentalListing(
+            title=row.title,
+            address=row.address,
+            city=row.city,
+            state=row.state,
+            zip_code=row.zip_code,
+            price_monthly=row.price_monthly,
+            concession_deal=row.concession_deal,
+            effective_price_monthly=row.effective_price_monthly,
+            deal_reasoning=row.deal_reasoning,
+            bedrooms=row.bedrooms,
+            bathrooms=row.bathrooms,
+            home_type=row.home_type,
+            square_feet=row.square_feet,
+            dogs_allowed=row.dogs_allowed,
+            dog_restrictions=row.dog_restrictions,
+            has_fenced_yard=row.has_fenced_yard,
+            laundry=row.laundry,
+            parking=row.parking,
+            llm_summary=row.llm_summary,
+            llm_pros=json.loads(row.llm_pros_json or "[]"),
+            llm_cons_and_red_flags=json.loads(row.llm_cons_json or "[]"),
+        )
+        scored = ScoredRentalListing(parsed, raw_text=row.llm_summary, walkability=walk, settings=cfg)
+        res = scored.to_score_result()
+        row.walkability_json = walk.model_dump_json()
+        row.micron_distance_miles = walk.micron_distance_miles
+        row.is_eligible = res.is_eligible
+        row.rejection_reasons_json = json.dumps(res.rejection_reasons)
+        row.warnings_json = json.dumps(res.warnings)
+        row.score = res.score
+        row.score_breakdown_json = json.dumps(res.score_breakdown)
+        row.price_per_sqft = res.price_per_sqft
+
+    db.commit()
+    if cfg.auto_sync_sheets:
+        sync_listings_to_sheet(db, settings=cfg)
+    return {"rescored": len(rows)}
 
 
 @app.get("/api/v1/listings/{listing_id}", response_model=ListingRecord, tags=["Listings"])

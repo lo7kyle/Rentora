@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.db.models import BronzePayload, NotificationLog, SilverListing
 from app.schemas import ParsedRentalListing
+from app.services.geo import haversine_miles
 
 # Standard USPS street suffix & directional normalization table
 _ABBREVIATION_MAP = {
@@ -241,35 +242,54 @@ def deduplicate_existing_listings(
         row_platforms = {
             p.strip().lower() for p in json.loads(row.source_platforms_json or "[]")
         }
+        row_walk = json.loads(row.walkability_json or "{}")
+        row_lat, row_lon = row_walk.get("latitude"), row_walk.get("longitude")
+        row_exact_geo = row_walk.get("lookup_source") == "openstreetmap"
 
         master: Optional[SilverListing] = None
-        if norm_addr:
-            for cand in kept:
-                cand_addr = cand.normalized_address or normalize_address(cand.address)
-                if not cand_addr:
-                    continue
-                if row.zip_code and cand.zip_code and row.zip_code != cand.zip_code:
-                    continue
-                cand_unit = extract_unit_token(cand_addr)
-                if row_unit and cand_unit and row_unit != cand_unit:
-                    continue
+        for cand in kept:
+            cand_addr = cand.normalized_address or normalize_address(cand.address)
+            if row.zip_code and cand.zip_code and row.zip_code != cand.zip_code:
+                continue
+            cand_unit = extract_unit_token(cand_addr) if cand_addr else None
+            if row_unit and cand_unit and row_unit != cand_unit:
+                continue
+
+            matched = False
+            if norm_addr and cand_addr:
                 sim = calculate_address_similarity(norm_addr, cand_addr)
-                if sim < cfg.dedup_similarity_threshold:
+                if sim >= cfg.dedup_similarity_threshold:
+                    matched = True
+
+            # GPS proximity fallback (~40m) for same property when one listing omits/alters street format
+            if not matched and row_exact_geo and row_lat is not None and row_lon is not None:
+                cand_walk = json.loads(cand.walkability_json or "{}")
+                c_lat, c_lon = cand_walk.get("latitude"), cand_walk.get("longitude")
+                if (
+                    cand_walk.get("lookup_source") == "openstreetmap"
+                    and c_lat is not None
+                    and c_lon is not None
+                    and haversine_miles(float(row_lat), float(row_lon), float(c_lat), float(c_lon)) <= 0.025
+                    and abs(cand.price_monthly - row.price_monthly) <= 150.0
+                ):
+                    matched = True
+
+            if not matched:
+                continue
+
+            if cand.bedrooms != row.bedrooms:
+                cand_platforms = {
+                    p.strip().lower() for p in json.loads(cand.source_platforms_json or "[]")
+                }
+                same_platform = bool(row_platforms & cand_platforms) and (
+                    row_platforms == cand_platforms
+                )
+                price_diff = abs(cand.price_monthly - row.price_monthly)
+                if same_platform and price_diff > 100.0:
                     continue
 
-                if cand.bedrooms != row.bedrooms:
-                    cand_platforms = {
-                        p.strip().lower() for p in json.loads(cand.source_platforms_json or "[]")
-                    }
-                    same_platform = bool(row_platforms & cand_platforms) and (
-                        row_platforms == cand_platforms
-                    )
-                    price_diff = abs(cand.price_monthly - row.price_monthly)
-                    if same_platform and price_diff > 100.0:
-                        continue
-
-                master = cand
-                break
+            master = cand
+            break
 
         if master is None:
             kept.append(row)

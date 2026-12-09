@@ -214,7 +214,7 @@ class ParsedRentalListing(BaseModel):
 
 
 class WalkabilityAssessment(BaseModel):
-    """Geospatial neighborhood walkability, park proximity, and Micron distance."""
+    """Geospatial neighborhood walkability, park proximity, road class, and Micron commute."""
 
     latitude: Optional[float] = None
     longitude: Optional[float] = None
@@ -222,7 +222,24 @@ class WalkabilityAssessment(BaseModel):
         default=None,
         description="Straight-line distance in miles to Micron Technology North San Jose",
     )
+    micron_drive_minutes: Optional[int] = Field(
+        default=None,
+        description="Estimated driving time in minutes to Micron Technology North San Jose",
+    )
     in_north_san_jose_focus: bool = False
+    is_preferred_area: bool = False
+    neighborhood_tier: str = Field(
+        default="Standard",
+        description="Preferred, Standard, or Not Preferred (e.g. SCU, Valley Fair, South/East SJ)",
+    )
+    neighborhood_note: Optional[str] = Field(
+        default=None,
+        description="Human-readable neighborhood classification (e.g. 'Preferred: North San Jose / Rivermark' or 'Near SCU student zone')",
+    )
+    road_type: str = Field(
+        default="unknown",
+        description="residential, main_road, or unknown",
+    )
     nearby_parks: list[str] = Field(
         default_factory=list,
         description="Parks/dog parks discovered within walkable or <5 min drive radius",
