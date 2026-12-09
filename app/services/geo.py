@@ -269,11 +269,7 @@ _SOUTH_SJ_ZIPS = {"95119", "95120", "95123", "95136", "95138", "95139"}
 _EAST_SJ_ZIPS = {"95116", "95121", "95122", "95127", "95148"}
 _PREFERRED_CITIES = {
     "north san jose": "North San Jose / Rivermark",
-    "sunnyvale": "Sunnyvale",
-    "milpitas": "Milpitas / Milpitas Hills",
-    "cupertino": "Cupertino",
-    "campbell": "Campbell",
-    "mountain view": "Mountain View",
+    "santa clara": "Santa Clara",
 }
 
 # Major South Bay arterial/expressway street names for main-road detection

@@ -222,12 +222,15 @@ class ScoredRentalListing:
             if "north san jose" in city_lower or (self.listing.zip_code in {"95131", "95134", "95054"}):
                 commute_score = 15
                 preferred_area_bonus = 12
-            elif any(
-                c in city_lower
-                for c in ("santa clara", "sunnyvale", "milpitas", "cupertino", "campbell", "mountain view")
-            ):
+            elif "santa clara" in city_lower:
                 commute_score = 8
                 preferred_area_bonus = 12
+            elif any(
+                c in city_lower
+                for c in ("sunnyvale", "milpitas", "cupertino", "campbell", "mountain view")
+            ):
+                commute_score = 8
+                preferred_area_bonus = 0
 
         breakdown["micron_commute_score"] = commute_score
         breakdown["preferred_area_bonus"] = preferred_area_bonus
