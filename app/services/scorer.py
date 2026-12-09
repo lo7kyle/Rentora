@@ -181,9 +181,10 @@ class ScoredRentalListing:
         else:
             breakdown["move_in_deal_bonus"] = 0
 
-        # Geospatial: Heavy Micron Commute Scale, Preferred Area Boost (0 for avoided), Road Type & Park
+        # Geospatial: Heavy Micron Commute Scale, Preferred Area Boost, Avoided Zone Penalties, Road & Park
         commute_score = 0
         preferred_area_bonus = 0
+        avoided_zone_penalty = 0
         road_type_bonus = 0
         park_bonus = 0
 
@@ -203,9 +204,8 @@ class ScoredRentalListing:
             elif self.walkability.in_north_san_jose_focus:
                 commute_score = 15
 
-            # Preferred areas (North SJ/Rivermark, North Santa Clara, Sunnyvale, Milpitas,
-            # Cupertino, Campbell, Mountain View) get +12; non-preferred / avoided areas get 0.
             preferred_area_bonus = 12 if self.walkability.is_preferred_area else 0
+            avoided_zone_penalty = min(0, int(self.walkability.avoided_zone_penalty or 0))
 
             if self.walkability.road_type == "residential":
                 road_type_bonus = 6
@@ -231,6 +231,7 @@ class ScoredRentalListing:
 
         breakdown["micron_commute_score"] = commute_score
         breakdown["preferred_area_bonus"] = preferred_area_bonus
+        breakdown["avoided_zone_penalty"] = avoided_zone_penalty
         breakdown["road_type_bonus"] = road_type_bonus
         breakdown["walkable_park_bonus"] = park_bonus
 

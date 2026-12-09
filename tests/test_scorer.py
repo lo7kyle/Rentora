@@ -153,15 +153,41 @@ def test_preferred_area_vs_avoided_area_and_heavy_commute_penalty() -> None:
         micron_distance_miles=14.5,
         micron_drive_minutes=45,
         is_preferred_area=False,
-        neighborhood_tier="Not Preferred",
-        neighborhood_note="South San Jose (farther from Micron)",
+        neighborhood_tier="Avoided",
+        neighborhood_note="South San Jose",
+        avoided_zone_penalty=-10,
+        avoided_zone_reasons=["South San Jose"],
         road_type="main_road",
     )
     scored = ScoredRentalListing(south_sj, walkability=south_walk, settings=cfg)
     assert scored.is_eligible is True
     assert scored.score_breakdown["preferred_area_bonus"] == 0
+    assert scored.score_breakdown["avoided_zone_penalty"] == -10
     assert scored.score_breakdown["micron_commute_score"] == -25
     assert scored.score_breakdown["road_type_bonus"] == -8
+
+
+def test_university_airport_and_freeway_avoided_zone_penalties() -> None:
+    from app.services.geo import classify_neighborhood_zone
+
+    # Right next to SCU & SJC airport flight path
+    is_pref, tier, note, penalty, reasons, _ = classify_neighborhood_zone(
+        "Santa Clara", "95050", 37.3505, -121.9380
+    )
+    assert is_pref is False
+    assert tier == "Avoided"
+    assert penalty <= -15
+    assert any("SCU" in r for r in reasons)
+
+    # Far from freeway in South San Jose foothills
+    is_pref2, tier2, _, penalty2, reasons2, fwy_mi = classify_neighborhood_zone(
+        "San Jose", "95138", 37.2700, -121.7400
+    )
+    assert is_pref2 is False
+    assert tier2 == "Avoided"
+    assert fwy_mi is not None and fwy_mi > 2.5
+    assert penalty2 <= -18
+    assert any("freeway" in r.lower() for r in reasons2)
 
 
 def test_concession_deal_brings_base_rent_under_budget_with_reasoning() -> None:

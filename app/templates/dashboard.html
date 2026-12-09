@@ -418,7 +418,8 @@
         <div class="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-3">
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-bold text-slate-900">Configured Sources</h3>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
+              <button id="checkDeadBtn" onclick="runCheckDead()" class="text-[11px] font-semibold text-rose-600 hover:underline">Prune Dead Links</button>
               <button onclick="runRescore()" class="text-[11px] font-semibold text-blue-600 hover:underline">Rescore All</button>
               <button onclick="runDeduplicate()" class="text-[11px] font-semibold text-indigo-600 hover:underline">Deduplicate DB</button>
               <button onclick="seedDefaultSources()" class="text-[11px] font-semibold text-emerald-600 hover:underline">Restore Defaults</button>
@@ -523,9 +524,14 @@
           <span>&#9733; Star as Favorite Contender</span>
         </label>
 
-        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
-          <button type="button" onclick="closeManageModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-sm">Save Changes</button>
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <button type="button" onclick="deleteManagedListing()" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-semibold">
+            Delete Listing
+          </button>
+          <div class="flex gap-2">
+            <button type="button" onclick="closeManageModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold">Cancel</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-sm">Save Changes</button>
+          </div>
         </div>
       </form>
     </div>
@@ -1134,6 +1140,7 @@
           move_in_deal_bonus: "Move-In Deal",
           micron_commute_score: "Micron Commute",
           preferred_area_bonus: "Preferred Area",
+          avoided_zone_penalty: "Avoided Zone",
           road_type_bonus: "Street Quietness",
           walkable_park_bonus: "Walkable Park",
         };
@@ -1206,7 +1213,7 @@
               <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">W/D: ${escapeHtml(p.laundry)}</span>
               <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">Park: ${escapeHtml(p.parking)}</span>
               ${w.micron_distance_miles !== null ? `<span class="px-2 py-0.5 rounded-md ${w.micron_distance_miles > 10 ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700"}">Micron: ${w.micron_drive_minutes ? `~${w.micron_drive_minutes}m · ` : ""}${w.micron_distance_miles} mi</span>` : ""}
-              ${w.neighborhood_note ? `<span class="px-2 py-0.5 rounded-md ${w.is_preferred_area ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}">${escapeHtml(w.neighborhood_note)}</span>` : ""}
+              ${w.neighborhood_note ? `<span class="px-2 py-0.5 rounded-md ${w.is_preferred_area ? "bg-emerald-50 text-emerald-700" : (w.avoided_zone_penalty < 0 ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700")}">${escapeHtml(w.neighborhood_note)}</span>` : ""}
               ${w.road_type === "main_road" ? `<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700">Main Road</span>` : (w.road_type === "residential" ? `<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700">Quiet Street</span>` : "")}
             </div>
 
@@ -1389,6 +1396,38 @@
       } finally {
         btn.disabled = false;
         spin.classList.add("hidden");
+      }
+    }
+
+    async function deleteManagedListing() {
+      const id = document.getElementById("manageId").value;
+      if (!id) return;
+      const res = await fetch(`/api/v1/listings/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        closeManageModal();
+        showToast(`Deleted listing #${id}.`);
+        await Promise.all([loadListings(), loadNotifications()]);
+      } else {
+        showToast("Failed to delete listing.", false);
+      }
+    }
+
+    async function runCheckDead() {
+      const btn = document.getElementById("checkDeadBtn");
+      btn.textContent = "Checking links...";
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/v1/listings/check-dead?remove_dead=true", { method: "POST" });
+        const data = await res.json();
+        showToast(
+          `Link check done: ${data.removed} dead listing(s) removed (${data.alive} live, ${data.unverifiable} unverifiable/bot-gated, ${data.flagged_protected} applied/tour flagged).`
+        );
+        await Promise.all([loadListings(), loadNotifications()]);
+      } catch (err) {
+        showToast(`Dead link check failed: ${err}`, false);
+      } finally {
+        btn.textContent = "Prune Dead Links";
+        btn.disabled = false;
       }
     }
 

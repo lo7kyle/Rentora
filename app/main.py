@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db.database import SessionLocal, get_db, init_db
-from app.db.models import NotificationLog, SavedSearchSource, SilverListing
+from app.db.models import BronzePayload, NotificationLog, SavedSearchSource, SilverListing
 from app.schemas import (
     ApplicationStatus,
     ApplicationUpdateRequest,
@@ -45,6 +45,7 @@ from app.services.ingestor import (
     seed_default_sources,
     silver_model_to_record,
 )
+from app.services.liveness import prune_dead_listings
 from app.services.notifications import send_applied_tracking_digest
 from app.services.preferences import (
     get_or_create_preferences,
@@ -305,12 +306,15 @@ def rescore_all_listings(
             walk.micron_distance_miles = row.micron_distance_miles
             walk.micron_drive_minutes = estimate_drive_minutes(row.micron_distance_miles)
 
-        is_pref, tier, note = classify_neighborhood_zone(
+        is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
             row.city, row.zip_code, walk.latitude, walk.longitude, row.llm_summary
         )
         walk.is_preferred_area = is_pref
         walk.neighborhood_tier = tier
         walk.neighborhood_note = note
+        walk.avoided_zone_penalty = avoid_pen
+        walk.avoided_zone_reasons = avoid_reasons
+        walk.nearest_freeway_miles = fwy_mi
         walk.road_type = classify_road_type(row.address, row.llm_summary)
 
         parsed = ParsedRentalListing(
@@ -351,6 +355,46 @@ def rescore_all_listings(
     if cfg.auto_sync_sheets:
         sync_listings_to_sheet(db, settings=cfg)
     return {"rescored": len(rows)}
+
+
+@app.post("/api/v1/listings/check-dead", tags=["Listings"])
+async def check_and_prune_dead_listings(
+    remove_dead: bool = Query(default=True, description="Remove listings whose links are confirmed dead/expired"),
+    include_applied: bool = Query(default=False, description="Also remove APPLIED/TOURED/showing listings if dead"),
+    db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_settings),
+) -> dict:
+    """Verify whether listing URLs are still live and remove expired/deleted posts."""
+    report = await prune_dead_listings(
+        db,
+        settings=cfg,
+        remove_dead=remove_dead,
+        include_applied=include_applied,
+    )
+    if report["removed"] > 0 and cfg.auto_sync_sheets:
+        sync_listings_to_sheet(db, settings=cfg)
+    return report
+
+
+@app.delete("/api/v1/listings/{listing_id}", tags=["Listings"])
+def delete_listing(
+    listing_id: int,
+    db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, bool]:
+    """Manually delete a single dead or unwanted listing."""
+    row = db.query(SilverListing).filter(SilverListing.id == listing_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    db.query(NotificationLog).filter(NotificationLog.listing_id == row.id).delete()
+    db.query(BronzePayload).filter(BronzePayload.listing_id == row.id).update(
+        {BronzePayload.listing_id: None}
+    )
+    db.delete(row)
+    db.commit()
+    if cfg.auto_sync_sheets:
+        sync_listings_to_sheet(db, settings=cfg)
+    return {"ok": True}
 
 
 @app.get("/api/v1/listings/{listing_id}", response_model=ListingRecord, tags=["Listings"])

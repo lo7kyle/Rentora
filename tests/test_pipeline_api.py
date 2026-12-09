@@ -269,3 +269,76 @@ def test_preferences_update_consolidated_scheduled_email_and_cooldown(
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_dead_listing_pruner_and_manual_delete(tmp_path: Path, monkeypatch) -> None:
+    from app.services import liveness as liveness_module
+
+    async def fake_check_url(client, url: str, semaphore) -> str:
+        if "expired" in url:
+            return "dead"
+        if "zillow" in url:
+            return "unverifiable"
+        return "alive"
+
+    monkeypatch.setattr(liveness_module, "check_url_status", fake_check_url)
+
+    client, _, engine = _setup_test_client(tmp_path)
+    try:
+        # 1. Dead Craigslist listing (should be removed)
+        r_dead = client.post(
+            "/parse",
+            json={
+                "source_url": "https://sfbay.craigslist.org/sby/apa/d/expired-post/1.html",
+                "source_platform": "Craigslist",
+                "raw_text": "100 Main St, San Jose, CA 95134. 2 bed / 2 bath, $3,500/mo, dogs allowed.",
+            },
+        )
+        dead_id = r_dead.json()["listing"]["id"]
+
+        # 2. Bot-blocked Zillow listing (unverifiable -> must NOT be deleted)
+        r_zillow = client.post(
+            "/parse",
+            json={
+                "source_url": "https://www.zillow.com/homedetails/501-Manhattan-Pl-San-Jose-CA-95136/1_zpid/",
+                "source_platform": "Zillow",
+                "raw_text": "501 Manhattan Pl, San Jose, CA 95136. 3 bed / 2 bath, $4,200/mo, dogs allowed.",
+            },
+        )
+        zillow_id = r_zillow.json()["listing"]["id"]
+
+        # 3. Dead listing that user ALREADY APPLIED to (protected -> flagged, not deleted)
+        r_applied = client.post(
+            "/parse",
+            json={
+                "source_url": "https://sfbay.craigslist.org/sby/apa/d/expired-applied/2.html",
+                "source_platform": "Craigslist",
+                "raw_text": "200 Oak St, Santa Clara, CA 95054. 2 bed / 2 bath, $3,700/mo, dogs allowed.",
+            },
+        )
+        applied_id = r_applied.json()["listing"]["id"]
+        client.patch(
+            f"/api/v1/listings/{applied_id}/application",
+            json={"application_status": "APPLIED"},
+        )
+
+        # Run dead-link pruner
+        prune_res = client.post("/api/v1/listings/check-dead?remove_dead=true")
+        assert prune_res.status_code == 200
+        report = prune_res.json()
+        assert report["removed"] == 1
+        assert report["unverifiable"] == 1
+        assert report["flagged_protected"] == 1
+
+        remaining_ids = {item["id"] for item in client.get("/api/v1/listings").json()}
+        assert dead_id not in remaining_ids
+        assert zillow_id in remaining_ids
+        assert applied_id in remaining_ids
+
+        # Manual delete works
+        del_res = client.delete(f"/api/v1/listings/{zillow_id}")
+        assert del_res.status_code == 200
+        assert client.get(f"/api/v1/listings/{zillow_id}").status_code == 404
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
