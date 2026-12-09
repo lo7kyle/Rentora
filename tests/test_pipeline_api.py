@@ -88,6 +88,20 @@ def test_full_ingest_dedup_application_tracking_and_alerts(tmp_path: Path) -> No
         assert u_data["contact_info"] == "Jane Doe (408-555-0199)"
         assert u_data["application_url"] == "https://apply.example.com/123"
 
+        # Verify NOT_INTERESTED status is also accepted cleanly
+        not_int = client.patch(
+            f"/api/v1/listings/{listing_id}/application",
+            json={"application_status": "NOT_INTERESTED"},
+        )
+        assert not_int.status_code == 200
+        assert not_int.json()["application_status"] == "NOT_INTERESTED"
+
+        # Restore APPLIED for downstream applied-listing price-drop alert test
+        client.patch(
+            f"/api/v1/listings/{listing_id}/application",
+            json={"application_status": "APPLIED"},
+        )
+
         # 4. Ingest cross-platform duplicate with price drop on FB Marketplace
         payload2 = {
             "source_url": "https://facebook.com/marketplace/item/555111",

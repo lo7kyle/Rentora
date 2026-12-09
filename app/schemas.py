@@ -40,6 +40,7 @@ class ApplicationStatus(str, Enum):
 
     NEW = "NEW"
     INTERESTED = "INTERESTED"
+    NOT_INTERESTED = "NOT_INTERESTED"
     TOURED = "TOURED"
     APPLIED = "APPLIED"
     WAITLISTED = "WAITLISTED"
