@@ -228,9 +228,40 @@ async def reverse_geocode_coords(
     }
 
 
-# Geofenced South Bay zone anchors (SCU student area, Valley Fair / Santana Row mall traffic)
+# Geofenced South Bay avoided zone anchors (universities, airport flight path, mall traffic)
 _SCU_COORDS = (37.3496, -121.9390)
+_SJSU_COORDS = (37.3352, -121.8811)
+_SJC_AIRPORT_COORDS = (37.3639, -121.9289)
 _VALLEY_FAIR_COORDS = (37.3253, -121.9462)
+
+# Major South Bay freeway interchanges (US-101, I-880, I-280, CA-237, CA-87, CA-85, I-680)
+_SOUTH_BAY_FREEWAY_POINTS = (
+    (37.4050, -121.9450),  # CA-237 & N First St
+    (37.4170, -121.9150),  # CA-237 & I-880
+    (37.4000, -121.9800),  # CA-237 & Lawrence / Great America
+    (37.4030, -122.0280),  # US-101 & Mathilda / CA-237
+    (37.4120, -122.0750),  # US-101 & Shoreline
+    (37.3860, -121.9550),  # US-101 & Bowers / Great America
+    (37.3760, -121.9220),  # US-101 & Trimble / De La Cruz
+    (37.3680, -121.9080),  # US-101 & I-880
+    (37.3540, -121.8740),  # US-101 & McKee / Julian
+    (37.3320, -121.8550),  # US-101 & I-280 / I-680
+    (37.2950, -121.8250),  # US-101 & Capitol Expwy
+    (37.2530, -121.7970),  # US-101 & CA-85
+    (37.3870, -121.8940),  # I-880 & Montague / Brokaw
+    (37.4340, -121.9120),  # I-880 & Calaveras
+    (37.4200, -121.8800),  # I-680 & Calaveras
+    (37.3900, -121.8620),  # I-680 & Berryessa / Hostetter
+    (37.3260, -121.9440),  # I-280 & I-880 / Stevens Creek
+    (37.3230, -121.9950),  # I-280 & Lawrence / Saratoga
+    (37.3290, -122.0320),  # I-280 & Wolfe / De Anza
+    (37.3380, -122.0650),  # I-280 & CA-85
+    (37.2950, -121.9320),  # CA-17 & Hamilton / Campbell
+    (37.2720, -121.9500),  # CA-17 & CA-85
+    (37.2520, -121.8630),  # CA-85 & CA-87
+    (37.3100, -121.8830),  # CA-87 & Curtner / Alma
+    (37.3500, -121.9050),  # CA-87 & Taylor / Skyport
+)
 
 # ZIP & city sets for Kyle & Cindy's preferred vs. non-preferred South Bay areas
 _NORTH_SJ_ZIPS = {"95134", "95131", "95132", "95054"}
@@ -311,59 +342,101 @@ def classify_road_type(address: Optional[str], raw_text: str = "") -> str:
     return "unknown"
 
 
+def nearest_freeway_distance_miles(lat: Optional[float], lon: Optional[float]) -> Optional[float]:
+    """Return distance in miles to the nearest major South Bay freeway interchange."""
+    if lat is None or lon is None:
+        return None
+    return min(haversine_miles(lat, lon, fl, fn) for fl, fn in _SOUTH_BAY_FREEWAY_POINTS)
+
+
 def classify_neighborhood_zone(
     city: Optional[str],
     zip_code: Optional[str],
     lat: Optional[float],
     lon: Optional[float],
     raw_text: str = "",
-) -> Tuple[bool, str, str]:
-    """Return `(is_preferred_area, neighborhood_tier, neighborhood_note)`.
+) -> Tuple[bool, str, str, int, list[str], Optional[float]]:
+    """Return `(is_preferred_area, tier, note, avoided_penalty, avoided_reasons, freeway_miles)`.
 
-    Preferred areas receive a scoring boost; non-preferred / avoided zones receive 0 points
-    (never penalized directly, just clearly labeled so Kyle & Cindy see the context).
+    - Preferred areas receive a positive boost (`+12` in scorer).
+    - Avoided zones (near SCU/SJSU universities, SJC airport flight path, Valley Fair mall
+      traffic, South/East SJ, or >2.5 mi from a major freeway) receive negative points!
     """
     city_lower = (city or "").strip().lower()
     zip_clean = (zip_code or "").strip()
     text_lower = (raw_text or "").lower()
 
-    # 1. Check specific non-preferred micro-zones first (SCU student zone, Valley Fair mall traffic)
+    penalty = 0
+    reasons: list[str] = []
+    fwy_miles = nearest_freeway_distance_miles(lat, lon)
+
+    # 1. Check specific avoided proximity zones (universities, airport, major mall traffic)
     if lat is not None and lon is not None:
         scu_dist = haversine_miles(lat, lon, _SCU_COORDS[0], _SCU_COORDS[1])
         if scu_dist <= 0.9:
-            return False, "Not Preferred", f"Near SCU student zone ({scu_dist:.2f} mi)"
+            penalty -= 15
+            reasons.append(f"Near SCU university ({scu_dist:.2f} mi)")
+
+        sjsu_dist = haversine_miles(lat, lon, _SJSU_COORDS[0], _SJSU_COORDS[1])
+        if sjsu_dist <= 0.85:
+            penalty -= 15
+            reasons.append(f"Near SJSU university ({sjsu_dist:.2f} mi)")
+
+        sjc_dist = haversine_miles(lat, lon, _SJC_AIRPORT_COORDS[0], _SJC_AIRPORT_COORDS[1])
+        if sjc_dist <= 1.25:
+            penalty -= 15
+            reasons.append(f"Near SJC airport ({sjc_dist:.2f} mi)")
+
         vf_dist = haversine_miles(lat, lon, _VALLEY_FAIR_COORDS[0], _VALLEY_FAIR_COORDS[1])
         if vf_dist <= 0.75:
-            return False, "Not Preferred", f"Near Valley Fair / Santana Row traffic ({vf_dist:.2f} mi)"
+            penalty -= 10
+            reasons.append(f"Near Valley Fair / Santana Row ({vf_dist:.2f} mi)")
 
-    # 2. Check South San Jose / East San Jose (not preferred vs North SJ / West Valley)
-    if zip_clean in _SOUTH_SJ_ZIPS or any(
-        k in text_lower for k in ("silver creek", "santa teresa", "blossom valley", "south san jose")
-    ) or (lat is not None and lat < 37.275 and "campbell" not in city_lower):
-        return False, "Not Preferred", "South San Jose (farther from Micron)"
+    # 2. Check freeway access (away from freeway > 2.5 mi adds commute friction)
+    if fwy_miles is not None and fwy_miles > 2.5:
+        penalty -= 8
+        reasons.append(f"Far from freeway ({fwy_miles:.1f} mi)")
 
-    if zip_clean in _EAST_SJ_ZIPS or "east san jose" in text_lower or (
-        lat is not None and lon is not None and lon > -121.845 and lat < 37.375 and "milpitas" not in city_lower
-    ):
-        return False, "Not Preferred", "East San Jose"
+    # 3. Check South San Jose / East San Jose
+    is_south_sj = (
+        zip_clean in _SOUTH_SJ_ZIPS
+        or any(k in text_lower for k in ("silver creek", "santa teresa", "blossom valley", "south san jose"))
+        or (lat is not None and lat < 37.275 and "campbell" not in city_lower)
+    )
+    is_east_sj = (
+        zip_clean in _EAST_SJ_ZIPS
+        or "east san jose" in text_lower
+        or (lat is not None and lon is not None and lon > -121.845 and lat < 37.375 and "milpitas" not in city_lower)
+    )
 
-    # 3. Check Kyle & Cindy's preferred areas
+    if is_south_sj:
+        penalty -= 10
+        reasons.append("South San Jose")
+    elif is_east_sj:
+        penalty -= 10
+        reasons.append("East San Jose")
+
+    # Cap total avoided-zone penalty at -30 so scores stay readable
+    penalty = max(-30, penalty)
+
+    if reasons:
+        return False, "Avoided", " · ".join(reasons), penalty, reasons, fwy_miles
+
+    # 4. Check Kyle & Cindy's preferred areas (only when not inside an avoided zone)
     if zip_clean in _NORTH_SJ_ZIPS or "rivermark" in text_lower or "north san jose" in text_lower:
-        return True, "Preferred", "Preferred: North San Jose / Rivermark"
+        return True, "Preferred", "Preferred: North San Jose / Rivermark", 0, [], fwy_miles
 
     for key, label in _PREFERRED_CITIES.items():
         if key in city_lower:
-            return True, "Preferred", f"Preferred: {label}"
+            return True, "Preferred", f"Preferred: {label}", 0, [], fwy_miles
 
     if "santa clara" in city_lower:
-        # North Santa Clara (outside SCU & Valley Fair zones checked above) is preferred
-        return True, "Preferred", "Preferred: North Santa Clara"
+        return True, "Preferred", "Preferred: North Santa Clara", 0, [], fwy_miles
 
-    # North San Jose coordinate fallback even if city says generic "San Jose"
     if lat is not None and lat >= 37.372 and lon is not None and -121.97 <= lon <= -121.87:
-        return True, "Preferred", "Preferred: North San Jose"
+        return True, "Preferred", "Preferred: North San Jose", 0, [], fwy_miles
 
-    return False, "Standard", f"{city or 'South Bay'} (Standard)"
+    return False, "Standard", f"{city or 'South Bay'} (Standard)", 0, [], fwy_miles
 
 
 def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -482,7 +555,7 @@ async def assess_walkability_and_location(
     query = _build_geocode_query(parsed)
     road_type = classify_road_type(parsed.address, raw_text)
     if not query:
-        is_pref, tier, note = classify_neighborhood_zone(
+        is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
             parsed.city, parsed.zip_code, None, None, raw_text
         )
         return WalkabilityAssessment(
@@ -490,6 +563,9 @@ async def assess_walkability_and_location(
             is_preferred_area=is_pref,
             neighborhood_tier=tier,
             neighborhood_note=note,
+            avoided_zone_penalty=avoid_pen,
+            avoided_zone_reasons=avoid_reasons,
+            nearest_freeway_miles=fwy_mi,
             road_type=road_type,
             has_walkable_or_short_drive_park=True if has_walkable_text else None,
             safety_assessment=(
@@ -550,7 +626,7 @@ async def assess_walkability_and_location(
                             "verify map manually"
                         )
 
-                    is_pref, tier, note = classify_neighborhood_zone(
+                    is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
                         parsed.city, parsed.zip_code, lat, lon, raw_text
                     )
                     assessment = WalkabilityAssessment(
@@ -562,6 +638,9 @@ async def assess_walkability_and_location(
                         is_preferred_area=is_pref,
                         neighborhood_tier=tier,
                         neighborhood_note=note,
+                        avoided_zone_penalty=avoid_pen,
+                        avoided_zone_reasons=avoid_reasons,
+                        nearest_freeway_miles=fwy_mi,
                         road_type=road_type,
                         nearby_parks=[f"{name} ({dist:.2f} mi)" for name, dist in parks[:6]],
                         nearest_park_name=nearest_name,
@@ -590,7 +669,7 @@ async def assess_walkability_and_location(
     else:
         est_micron_dist = None
 
-    is_pref, tier, note = classify_neighborhood_zone(
+    is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
         parsed.city, parsed.zip_code, est_lat, est_lon, raw_text
     )
 
@@ -603,6 +682,9 @@ async def assess_walkability_and_location(
         is_preferred_area=is_pref,
         neighborhood_tier=tier,
         neighborhood_note=note,
+        avoided_zone_penalty=avoid_pen,
+        avoided_zone_reasons=avoid_reasons,
+        nearest_freeway_miles=fwy_mi,
         road_type=road_type,
         has_walkable_or_short_drive_park=True if has_walkable_text else None,
         safety_assessment=(

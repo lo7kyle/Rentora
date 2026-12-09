@@ -236,6 +236,18 @@ class WalkabilityAssessment(BaseModel):
         default=None,
         description="Human-readable neighborhood classification (e.g. 'Preferred: North San Jose / Rivermark' or 'Near SCU student zone')",
     )
+    avoided_zone_penalty: int = Field(
+        default=0,
+        description="Negative score adjustment for avoided zones (university, airport, mall traffic, South/East SJ, far from freeway)",
+    )
+    avoided_zone_reasons: list[str] = Field(
+        default_factory=list,
+        description="Specific reasons any avoided-zone penalty was applied",
+    )
+    nearest_freeway_miles: Optional[float] = Field(
+        default=None,
+        description="Approximate distance in miles to nearest major South Bay freeway interchange",
+    )
     road_type: str = Field(
         default="unknown",
         description="residential, main_road, or unknown",
