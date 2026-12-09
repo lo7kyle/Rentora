@@ -228,6 +228,144 @@ async def reverse_geocode_coords(
     }
 
 
+# Geofenced South Bay zone anchors (SCU student area, Valley Fair / Santana Row mall traffic)
+_SCU_COORDS = (37.3496, -121.9390)
+_VALLEY_FAIR_COORDS = (37.3253, -121.9462)
+
+# ZIP & city sets for Kyle & Cindy's preferred vs. non-preferred South Bay areas
+_NORTH_SJ_ZIPS = {"95134", "95131", "95132", "95054"}
+_SOUTH_SJ_ZIPS = {"95119", "95120", "95123", "95136", "95138", "95139"}
+_EAST_SJ_ZIPS = {"95116", "95121", "95122", "95127", "95148"}
+_PREFERRED_CITIES = {
+    "north san jose": "North San Jose / Rivermark",
+    "sunnyvale": "Sunnyvale",
+    "milpitas": "Milpitas / Milpitas Hills",
+    "cupertino": "Cupertino",
+    "campbell": "Campbell",
+    "mountain view": "Mountain View",
+}
+
+# Major South Bay arterial/expressway street names for main-road detection
+_MAIN_ROAD_KEYWORDS = (
+    "el camino real",
+    "stevens creek",
+    "homestead rd",
+    "capitol expwy",
+    "capitol expressway",
+    "san tomas expwy",
+    "san tomas expressway",
+    "montague expwy",
+    "montague expressway",
+    "lawrence expwy",
+    "lawrence expressway",
+    "central expwy",
+    "central expressway",
+    "almaden expwy",
+    "almaden expressway",
+    "bascom ave",
+    "winchester blvd",
+    "monterey rd",
+    "monterey hwy",
+    "tully rd",
+    "senter rd",
+    "meridian ave",
+    "saratoga ave",
+    "de anza blvd",
+    "wolfe rd",
+    "kiely blvd",
+    "mathilda ave",
+    "calaveras blvd",
+    "tasman dr",
+    "n first st",
+    "north first st",
+    "the alameda",
+    "story rd",
+    "mckee rd",
+    "alum rock ave",
+)
+
+
+def estimate_drive_minutes(distance_miles: Optional[float]) -> Optional[int]:
+    """Estimate South Bay commute drive time in minutes from straight-line miles."""
+    if distance_miles is None:
+        return None
+    # Road winding factor (~1.25x) + typical South Bay arterial/freeway speed (~24 mph avg)
+    road_miles = distance_miles * 1.25
+    minutes = max(4, round((road_miles / 24.0) * 60.0))
+    return minutes
+
+
+def classify_road_type(address: Optional[str], raw_text: str = "") -> str:
+    """Classify street as 'main_road', 'residential', or 'unknown' from address & narrative."""
+    addr_lower = (address or "").lower()
+    text_lower = (raw_text or "").lower()
+    if any(road in addr_lower for road in _MAIN_ROAD_KEYWORDS):
+        return "main_road"
+    if any(term in text_lower for term in ("main road", "busy street", "busy road", "expressway", "freeway noise")):
+        return "main_road"
+    if any(
+        suffix in addr_lower
+        for suffix in (" ct", " court", " cir", " circle", " pl", " place", " ln", " lane", " way", " ter", " terrace")
+    ) or any(term in text_lower for term in ("cul-de-sac", "cul de sac", "quiet street", "quiet residential", "tree-lined")):
+        return "residential"
+    return "unknown"
+
+
+def classify_neighborhood_zone(
+    city: Optional[str],
+    zip_code: Optional[str],
+    lat: Optional[float],
+    lon: Optional[float],
+    raw_text: str = "",
+) -> Tuple[bool, str, str]:
+    """Return `(is_preferred_area, neighborhood_tier, neighborhood_note)`.
+
+    Preferred areas receive a scoring boost; non-preferred / avoided zones receive 0 points
+    (never penalized directly, just clearly labeled so Kyle & Cindy see the context).
+    """
+    city_lower = (city or "").strip().lower()
+    zip_clean = (zip_code or "").strip()
+    text_lower = (raw_text or "").lower()
+
+    # 1. Check specific non-preferred micro-zones first (SCU student zone, Valley Fair mall traffic)
+    if lat is not None and lon is not None:
+        scu_dist = haversine_miles(lat, lon, _SCU_COORDS[0], _SCU_COORDS[1])
+        if scu_dist <= 0.9:
+            return False, "Not Preferred", f"Near SCU student zone ({scu_dist:.2f} mi)"
+        vf_dist = haversine_miles(lat, lon, _VALLEY_FAIR_COORDS[0], _VALLEY_FAIR_COORDS[1])
+        if vf_dist <= 0.75:
+            return False, "Not Preferred", f"Near Valley Fair / Santana Row traffic ({vf_dist:.2f} mi)"
+
+    # 2. Check South San Jose / East San Jose (not preferred vs North SJ / West Valley)
+    if zip_clean in _SOUTH_SJ_ZIPS or any(
+        k in text_lower for k in ("silver creek", "santa teresa", "blossom valley", "south san jose")
+    ) or (lat is not None and lat < 37.275 and "campbell" not in city_lower):
+        return False, "Not Preferred", "South San Jose (farther from Micron)"
+
+    if zip_clean in _EAST_SJ_ZIPS or "east san jose" in text_lower or (
+        lat is not None and lon is not None and lon > -121.845 and lat < 37.375 and "milpitas" not in city_lower
+    ):
+        return False, "Not Preferred", "East San Jose"
+
+    # 3. Check Kyle & Cindy's preferred areas
+    if zip_clean in _NORTH_SJ_ZIPS or "rivermark" in text_lower or "north san jose" in text_lower:
+        return True, "Preferred", "Preferred: North San Jose / Rivermark"
+
+    for key, label in _PREFERRED_CITIES.items():
+        if key in city_lower:
+            return True, "Preferred", f"Preferred: {label}"
+
+    if "santa clara" in city_lower:
+        # North Santa Clara (outside SCU & Valley Fair zones checked above) is preferred
+        return True, "Preferred", "Preferred: North Santa Clara"
+
+    # North San Jose coordinate fallback even if city says generic "San Jose"
+    if lat is not None and lat >= 37.372 and lon is not None and -121.97 <= lon <= -121.87:
+        return True, "Preferred", "Preferred: North San Jose"
+
+    return False, "Standard", f"{city or 'South Bay'} (Standard)"
+
+
 def haversine_miles(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Calculate great-circle distance between two coordinates in statute miles."""
     earth_radius_miles = 3958.7613
@@ -342,9 +480,17 @@ async def assess_walkability_and_location(
     )
 
     query = _build_geocode_query(parsed)
+    road_type = classify_road_type(parsed.address, raw_text)
     if not query:
+        is_pref, tier, note = classify_neighborhood_zone(
+            parsed.city, parsed.zip_code, None, None, raw_text
+        )
         return WalkabilityAssessment(
             in_north_san_jose_focus=in_north_sj_hint,
+            is_preferred_area=is_pref,
+            neighborhood_tier=tier,
+            neighborhood_note=note,
+            road_type=road_type,
             has_walkable_or_short_drive_park=True if has_walkable_text else None,
             safety_assessment=(
                 "Safety concern noted in listing text"
@@ -404,11 +550,19 @@ async def assess_walkability_and_location(
                             "verify map manually"
                         )
 
+                    is_pref, tier, note = classify_neighborhood_zone(
+                        parsed.city, parsed.zip_code, lat, lon, raw_text
+                    )
                     assessment = WalkabilityAssessment(
                         latitude=lat,
                         longitude=lon,
                         micron_distance_miles=micron_dist,
+                        micron_drive_minutes=estimate_drive_minutes(micron_dist),
                         in_north_san_jose_focus=in_focus,
+                        is_preferred_area=is_pref,
+                        neighborhood_tier=tier,
+                        neighborhood_note=note,
+                        road_type=road_type,
                         nearby_parks=[f"{name} ({dist:.2f} mi)" for name, dist in parks[:6]],
                         nearest_park_name=nearest_name,
                         nearest_park_distance_miles=nearest_dist,
@@ -422,17 +576,34 @@ async def assess_walkability_and_location(
             logger.info("OSM geo lookup fallback for %r: %s", query, exc)
 
     # Heuristic fallback when geo lookup is disabled or rate-limited/offline
-    est_micron_dist: Optional[float] = None
-    if in_north_sj_hint:
+    fallback_ll = fallback_city_coords(parsed.city, parsed.zip_code)
+    est_lat = fallback_ll[0] if fallback_ll else None
+    est_lon = fallback_ll[1] if fallback_ll else None
+    if est_lat is not None and est_lon is not None:
+        est_micron_dist = haversine_miles(est_lat, est_lon, cfg.micron_lat, cfg.micron_lon)
+    elif in_north_sj_hint:
         est_micron_dist = 2.5
     elif re.search(r"\b(santa clara|milpitas)\b", city_lower):
         est_micron_dist = 4.5
     elif "san jose" in city_lower or "sunnyvale" in city_lower:
         est_micron_dist = 7.5
+    else:
+        est_micron_dist = None
+
+    is_pref, tier, note = classify_neighborhood_zone(
+        parsed.city, parsed.zip_code, est_lat, est_lon, raw_text
+    )
 
     return WalkabilityAssessment(
+        latitude=est_lat,
+        longitude=est_lon,
         micron_distance_miles=est_micron_dist,
+        micron_drive_minutes=estimate_drive_minutes(est_micron_dist),
         in_north_san_jose_focus=in_north_sj_hint or (est_micron_dist is not None and est_micron_dist <= 5.0),
+        is_preferred_area=is_pref,
+        neighborhood_tier=tier,
+        neighborhood_note=note,
+        road_type=road_type,
         has_walkable_or_short_drive_park=True if has_walkable_text else None,
         safety_assessment=(
             "Potential safety concern noted in listing text"

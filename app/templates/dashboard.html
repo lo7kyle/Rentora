@@ -73,6 +73,24 @@
       color: #ffffff !important;
       border-color: #0f172a !important;
     }
+    .score-wrap { position: relative; display: inline-flex; }
+    .score-popover {
+      display: none;
+      position: absolute;
+      left: 0;
+      top: calc(100% + 6px);
+      z-index: 60;
+      min-width: 225px;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 10px 12px;
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.32);
+      font-size: 11px;
+      pointer-events: none;
+    }
+    .score-wrap:hover .score-popover { display: block; }
   </style>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen">
@@ -401,6 +419,7 @@
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-bold text-slate-900">Configured Sources</h3>
             <div class="flex gap-2">
+              <button onclick="runRescore()" class="text-[11px] font-semibold text-blue-600 hover:underline">Rescore All</button>
               <button onclick="runDeduplicate()" class="text-[11px] font-semibold text-indigo-600 hover:underline">Deduplicate DB</button>
               <button onclick="seedDefaultSources()" class="text-[11px] font-semibold text-emerald-600 hover:underline">Restore Defaults</button>
             </div>
@@ -1105,8 +1124,39 @@
         const s = item.scoring;
         const w = item.walkability;
         const htLabel = HOME_TYPE_LABELS[p.home_type] || "Other";
+        const BREAKDOWN_LABELS = {
+          base_score: "Base Eligibility",
+          layout_bonus_3b2b: "3+ Bed / 2+ Bath",
+          fenced_yard_bonus: "Fenced Yard (Toto)",
+          dedicated_parking_bonus: "Garage / Driveway",
+          in_unit_laundry_bonus: "In-Unit Laundry",
+          rent_efficiency_score: "Rent / SqFt Value",
+          move_in_deal_bonus: "Move-In Deal",
+          micron_commute_score: "Micron Commute",
+          preferred_area_bonus: "Preferred Area",
+          road_type_bonus: "Street Quietness",
+          walkable_park_bonus: "Walkable Park",
+        };
+        const breakdownRows = Object.entries(s.score_breakdown || {})
+          .filter(([, val]) => val !== 0)
+          .map(([k, val]) => {
+            const label = BREAKDOWN_LABELS[k] || k.replace(/_/g, " ");
+            const color = val > 0 ? "text-emerald-400" : "text-rose-400";
+            const sign = val > 0 ? `+${val}` : `${val}`;
+            return `<div class="flex items-center justify-between gap-3"><span>${escapeHtml(label)}</span><span class="font-bold ${color}">${sign}</span></div>`;
+          }).join("");
+
         const scoreBadge = s.is_eligible
-          ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">Score ${s.score}</span>`
+          ? `<span class="score-wrap" onclick="event.stopPropagation()">
+               <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold cursor-help">Score ${s.score} &#9432;</span>
+               <div class="score-popover space-y-1">
+                 <div class="font-bold text-white border-b border-slate-700 pb-1 mb-1 flex justify-between">
+                   <span>Score Breakdown</span><span class="text-emerald-300">${s.score} pts</span>
+                 </div>
+                 ${breakdownRows || '<div class="text-slate-400">No breakdown recorded</div>'}
+                 ${w.neighborhood_note ? `<div class="pt-1 mt-1 border-t border-slate-700 text-[10px] text-slate-300">${escapeHtml(w.neighborhood_note)}</div>` : ""}
+               </div>
+             </span>`
           : `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[11px] font-semibold">Ineligible</span>`;
         const statusColor = ["APPLIED", "WAITLISTED", "TOURED"].includes(item.application_status)
           ? "bg-amber-50 text-amber-700 border-amber-200"
@@ -1155,7 +1205,9 @@
               <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">Yard: ${p.has_fenced_yard ? "Fenced" : "No"}</span>
               <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">W/D: ${escapeHtml(p.laundry)}</span>
               <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">Park: ${escapeHtml(p.parking)}</span>
-              ${w.micron_distance_miles !== null ? `<span class="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700">Micron ${w.micron_distance_miles} mi</span>` : ""}
+              ${w.micron_distance_miles !== null ? `<span class="px-2 py-0.5 rounded-md ${w.micron_distance_miles > 10 ? "bg-rose-50 text-rose-700" : "bg-sky-50 text-sky-700"}">Micron: ${w.micron_drive_minutes ? `~${w.micron_drive_minutes}m · ` : ""}${w.micron_distance_miles} mi</span>` : ""}
+              ${w.neighborhood_note ? `<span class="px-2 py-0.5 rounded-md ${w.is_preferred_area ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}">${escapeHtml(w.neighborhood_note)}</span>` : ""}
+              ${w.road_type === "main_road" ? `<span class="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700">Main Road</span>` : (w.road_type === "residential" ? `<span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700">Quiet Street</span>` : "")}
             </div>
 
             ${item.user_notes ? `<div class="text-[11px] text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1 border border-slate-100">${escapeHtml(item.user_notes)}</div>` : ""}
@@ -1338,6 +1390,13 @@
         btn.disabled = false;
         spin.classList.add("hidden");
       }
+    }
+
+    async function runRescore() {
+      const res = await fetch("/api/v1/listings/rescore", { method: "POST" });
+      const data = await res.json();
+      showToast(`Rescored ${data.rescored} listing(s) with updated Micron commute & neighborhood rules.`);
+      await loadListings();
     }
 
     async function runDeduplicate() {
