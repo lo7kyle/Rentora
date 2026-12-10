@@ -201,6 +201,13 @@ def seed_default_sources(db: Session, only_if_empty: bool = True) -> int:
     return added
 
 
+def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """Attach UTC tzinfo to naive datetimes read back from SQLite."""
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
 def silver_model_to_record(row: SilverListing) -> ListingRecord:
     """Serialize a `SilverListing` ORM row into a Gold `ListingRecord` schema."""
     parsed = ParsedRentalListing(
@@ -247,8 +254,8 @@ def silver_model_to_record(row: SilverListing) -> ListingRecord:
         scoring=scoring,
         walkability=walkability,
         application_status=ApplicationStatus(row.application_status),
-        applied_at=row.applied_at,
-        showing_at=row.showing_at,
+        applied_at=_ensure_utc(row.applied_at),
+        showing_at=_ensure_utc(row.showing_at),
         is_favorite=bool(row.is_favorite),
         contact_info=row.contact_info,
         application_url=row.application_url,
@@ -256,9 +263,9 @@ def silver_model_to_record(row: SilverListing) -> ListingRecord:
         source_urls=json.loads(row.source_urls_json or "[]"),
         source_platforms=json.loads(row.source_platforms_json or "[]"),
         price_history=json.loads(row.price_history_json or "[]"),
-        last_alerted_at=row.last_alerted_at,
-        created_at=row.created_at,
-        updated_at=row.updated_at,
+        last_alerted_at=_ensure_utc(row.last_alerted_at),
+        created_at=_ensure_utc(row.created_at),
+        updated_at=_ensure_utc(row.updated_at),
     )
 
 
