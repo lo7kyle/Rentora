@@ -250,4 +250,14 @@ def build_dynamic_location_sources(
             }
         )
 
+    if "ziprent" in enabled_lower:
+        sources.append(
+            {
+                "name": f"ZipRent — {city_clean}, {state.upper()}",
+                "source_type": "search_url",
+                "target": "https://ziprent.com/listings",
+                "platform": "ZipRent",
+            }
+        )
+
     return sources

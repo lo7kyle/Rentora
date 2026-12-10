@@ -84,6 +84,7 @@ LISTING_URL_REGEX = re.compile(
     r"padmapper\.com/buildings/[^\s\"'<>]+|"
     r"craigslist\.org/(?:[a-z]+/)?(?:apa/)?d/[^\s\"'<>]+|"
     r"sfbay\.craigslist\.org/[^\s\"'<>]+\.html|"
+    r"ziprent\.com/(?:listings|property|rental)/[^\s\"'<>]+|"
     r"facebook\.com/marketplace/item/\d+[^\s\"'<>]*"
     r")",
     re.IGNORECASE,
@@ -166,9 +167,15 @@ DEFAULT_SOUTH_BAY_SOURCES: list[dict[str, str]] = [
         "platform": "Redfin",
     },
     {
-        "name": "Gmail Alerts — Zillow / Apartments.com / HotPads / Trulia / Realtor / FB",
+        "name": "ZipRent — Bay Area / South Bay Rentals",
+        "source_type": "search_url",
+        "target": "https://ziprent.com/listings",
+        "platform": "ZipRent",
+    },
+    {
+        "name": "Gmail Alerts — Zillow / ZipRent / Apartments.com / HotPads / Trulia / Realtor / FB",
         "source_type": "gmail_query",
-        "target": "zillow|hotpads|apartments|redfin|trulia|realtor|facebook",
+        "target": "zillow|ziprent|hotpads|apartments|redfin|trulia|realtor|facebook",
         "platform": "Gmail Alert",
     },
 ]
@@ -227,6 +234,7 @@ def silver_model_to_record(row: SilverListing) -> ListingRecord:
         dogs_allowed=row.dogs_allowed,
         dog_restrictions=row.dog_restrictions,
         has_fenced_yard=row.has_fenced_yard,
+        is_furnished_only=bool(row.is_furnished_only),
         laundry=row.laundry,
         parking=row.parking,
         llm_summary=row.llm_summary,
@@ -369,6 +377,7 @@ async def ingest_raw_listing(
         existing.square_feet = existing.square_feet or parsed.square_feet
         existing.dog_restrictions = existing.dog_restrictions or parsed.dog_restrictions
         existing.has_fenced_yard = existing.has_fenced_yard or parsed.has_fenced_yard
+        existing.is_furnished_only = bool(existing.is_furnished_only) or bool(parsed.is_furnished_only)
         existing.concession_deal = existing.concession_deal or parsed.concession_deal
         existing.effective_price_monthly = (
             existing.effective_price_monthly or parsed.effective_price_monthly
@@ -400,6 +409,7 @@ async def ingest_raw_listing(
             dogs_allowed=existing.dogs_allowed or parsed.dogs_allowed,
             dog_restrictions=existing.dog_restrictions,
             has_fenced_yard=existing.has_fenced_yard,
+            is_furnished_only=bool(existing.is_furnished_only),
             laundry=existing.laundry if existing.laundry != "UNKNOWN" else parsed.laundry.value,
             parking=existing.parking if existing.parking != "UNKNOWN" else parsed.parking.value,
             llm_summary=existing.llm_summary,
@@ -451,6 +461,7 @@ async def ingest_raw_listing(
             dog_weight_limit_lbs=score_result.dog_weight_limit_lbs,
             toto_eligible=score_result.toto_eligible,
             has_fenced_yard=parsed.has_fenced_yard,
+            is_furnished_only=parsed.is_furnished_only,
             laundry=parsed.laundry.value,
             parking=parsed.parking.value,
             llm_summary=parsed.llm_summary,
@@ -586,6 +597,8 @@ def _detect_platform_from_url(url: str, default: str = "Web") -> str:
         return "Zumper"
     if "padmapper.com" in lower:
         return "PadMapper"
+    if "ziprent.com" in lower:
+        return "ZipRent"
     if "rent.com" in lower:
         return "Rent.com"
     if "trulia.com" in lower:
@@ -882,6 +895,7 @@ def _pull_gmail_alert_candidates(
             "realtor",
             "zumper",
             "craigslist",
+            "ziprent",
             "facebook",
         )
         filter_terms = (

@@ -556,6 +556,7 @@
             <option>Redfin</option>
             <option>Craigslist</option>
             <option>Zumper</option>
+            <option>ZipRent</option>
             <option>Rent.com</option>
             <option>PadMapper</option>
             <option>HotPads</option>
@@ -595,7 +596,7 @@
       DUPLEX: "Duplex",
       OTHER: "Other",
     };
-    const DEFAULT_PLATFORMS = ["Craigslist", "Zumper", "Redfin", "Rent.com", "PadMapper", "Gmail Alert", "Zillow", "Apartments.com", "HotPads", "FB Marketplace"];
+    const DEFAULT_PLATFORMS = ["Craigslist", "Zumper", "Redfin", "ZipRent", "Rent.com", "PadMapper", "Gmail Alert", "Zillow", "Apartments.com", "HotPads", "FB Marketplace"];
 
     let allListings = [];
     let currentPrefs = null;
@@ -1579,7 +1580,7 @@
     }
 
     const origin = window.location.origin;
-    const bmCode = `javascript:(function(){var t=(window.getSelection&&window.getSelection().toString().trim())||document.body.innerText.slice(0,12000);var h=location.hostname;var p=h.includes('zillow')?'Zillow':h.includes('redfin')?'Redfin':h.includes('hotpads')?'HotPads':h.includes('apartments')?'Apartments.com':h.includes('facebook')?'FB Marketplace':'Web';fetch('${origin}/parse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_url:location.href,source_platform:p,raw_text:t,ingest_channel:'bookmarklet'})}).then(r=>r.json()).then(d=>alert('Rentora: '+d.listing.parsed.title+'\\nEligible: '+d.listing.scoring.is_eligible+' | Score: '+d.listing.scoring.score)).catch(e=>alert('Rentora error: '+e));})();`;
+    const bmCode = `javascript:(function(){var t=(window.getSelection&&window.getSelection().toString().trim())||document.body.innerText.slice(0,12000);var h=location.hostname;var p=h.includes('zillow')?'Zillow':h.includes('redfin')?'Redfin':h.includes('ziprent')?'ZipRent':h.includes('hotpads')?'HotPads':h.includes('apartments')?'Apartments.com':h.includes('facebook')?'FB Marketplace':'Web';fetch('${origin}/parse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_url:location.href,source_platform:p,raw_text:t,ingest_channel:'bookmarklet'})}).then(r=>r.json()).then(d=>alert('Rentora: '+d.listing.parsed.title+'\\nEligible: '+d.listing.scoring.is_eligible+' | Score: '+d.listing.scoring.score)).catch(e=>alert('Rentora error: '+e));})();`;
     document.getElementById("bookmarkletLink").href = bmCode;
 
     async function boot() {

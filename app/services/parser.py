@@ -216,6 +216,9 @@ def build_extraction_prompt(raw_input: RawListingInput, settings: Settings) -> s
         "(e.g., 'small dogs under 20 lbs'), or 'no pets' clauses. If dogs are allowed with "
         "a fee/deposit, set dogs_allowed=true and capture the limits in dog_restrictions.\n"
         "- Detect whether there is a private fenced yard (has_fenced_yard=true).\n"
+        "- Set is_furnished_only=true if the home ONLY comes furnished (including 'Actual Home' / "
+        "'Actual Homes', Blueground, Landing, or 'fully furnished' with no unfurnished option). "
+        "Set is_furnished_only=false if unfurnished or 'furnished/unfurnished' is offered.\n"
         "- Classify home_type as one of: APARTMENT, TOWNHOUSE, SINGLE_FAMILY, CONDO, DUPLEX, or OTHER.\n"
         "- Classify laundry (IN_UNIT, IN_BUILDING, HOOKUPS, NONE, UNKNOWN) and parking "
         "(GARAGE, DRIVEWAY, DEDICATED_SURFACE, STREET, NONE, UNKNOWN).\n"
@@ -316,6 +319,40 @@ def extract_address_from_url(source_url: str) -> Dict[str, Optional[str]]:
     return result
 
 
+def detect_furnished_only(text: str, title: str = "", source_url: str = "") -> bool:
+    """Return True if a listing is furnished-only (including 'Actual Home' / corporate furnished units).
+
+    Returns False if the listing explicitly offers an unfurnished option (e.g., 'furnished/unfurnished').
+    """
+    combined = f"{title} {text} {source_url}".lower()
+    if not combined.strip():
+        return False
+
+    # If unfurnished is explicitly available, it is NOT furnished-only
+    if re.search(
+        r"\b(?:unfurnished|furnished\s*/\s*unfurnished|furnished\s+or\s+unfurnished|optional\s+furnish)",
+        combined,
+    ):
+        return False
+
+    # Corporate / furnished-only providers ("Actual Home", Blueground, Landing, etc.)
+    if re.search(
+        r"\b(?:actual\s+homes?|blueground|hellolanding|zeus\s+living|furnished\s+finder)\b",
+        combined,
+    ):
+        return True
+
+    # Explicit furnished-only phrasing
+    if re.search(
+        r"\b(?:furnished\s+only|comes?\s+furnished|fully\s+furnished|executive\s+[\w\s/]{0,20}furnished|"
+        r"furnished\s+(?:home|house|condo|apartment|apt|townhome|townhouse|unit|rental))\b",
+        combined,
+    ):
+        return True
+
+    return False
+
+
 def _enrich_from_url(parsed: ParsedRentalListing, source_url: str) -> ParsedRentalListing:
     """Fill missing address/city/state/zip from structured listing URLs."""
     url_parts = extract_address_from_url(source_url)
@@ -343,6 +380,8 @@ def _enrich_concessions(
     )
     if not parsed.concession_deal and deal:
         parsed.concession_deal = deal
+    if not parsed.is_furnished_only and detect_furnished_only(raw_text, parsed.title):
+        parsed.is_furnished_only = True
     if parsed.effective_price_monthly is None and effective is not None:
         parsed.effective_price_monthly = effective
     if not parsed.deal_reasoning and reasoning:
@@ -483,10 +522,11 @@ def fallback_parse_listing(
             dog_restrictions = sentence.strip()[:280]
             break
 
-    # 6. Fenced yard
+    # 6. Fenced yard & Furnished-only detection ("Actual Home" / furnished-only)
     has_fenced_yard = bool(
         re.search(r"\b(?:fenced[\s\-]*(?:back)?yard|private\s+fenced\s+yard|enclosed\s+yard)\b", lower)
     )
+    is_furnished_only = detect_furnished_only(text, source_url=raw_input.source_url)
 
     # 7. Laundry
     if re.search(r"\b(?:in[\s\-]?unit\s+(?:washer|laundry)|washer\s*(?:/|and)\s*dryer\s+in\s+unit|w/d\s+in\s+unit)\b", lower):
@@ -593,6 +633,7 @@ def fallback_parse_listing(
         dogs_allowed=dogs_allowed,
         dog_restrictions=dog_restrictions,
         has_fenced_yard=has_fenced_yard,
+        is_furnished_only=is_furnished_only,
         laundry=laundry,
         parking=parking,
         llm_summary=" ".join(summary_parts),
