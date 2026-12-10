@@ -36,8 +36,10 @@ from app.services.geo import (
     classify_road_type,
     estimate_drive_minutes,
     geocode_location,
+    geocode_street_address,
     haversine_miles,
 )
+from app.services.ssl_utils import build_ssl_context
 from app.services.scorer import ScoredRentalListing
 from app.services.ingestor import (
     ingest_raw_listing,
@@ -306,8 +308,9 @@ def rescore_all_listings(
             walk.micron_distance_miles = row.micron_distance_miles
             walk.micron_drive_minutes = estimate_drive_minutes(row.micron_distance_miles)
 
+        exact_geo = walk.lookup_source in {"arcgis", "openstreetmap"}
         is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
-            row.city, row.zip_code, walk.latitude, walk.longitude, row.llm_summary
+            row.city, row.zip_code, walk.latitude, walk.longitude, row.llm_summary, exact_coords=exact_geo
         )
         walk.is_preferred_area = is_pref
         walk.neighborhood_tier = tier
@@ -355,6 +358,56 @@ def rescore_all_listings(
     if cfg.auto_sync_sheets:
         sync_listings_to_sheet(db, settings=cfg)
     return {"rescored": len(rows)}
+
+
+@app.post("/api/v1/listings/regeocode", tags=["Listings"])
+async def regeocode_all_listings(
+    force_all: bool = Query(default=False, description="Re-geocode even listings already geocoded via ArcGIS/OSM"),
+    db: Session = Depends(get_db),
+    cfg: Settings = Depends(get_settings),
+) -> dict[str, int]:
+    """Re-geocode stored listing addresses to exact rooftop coordinates and rescore."""
+    import httpx
+    from app.schemas import WalkabilityAssessment
+
+    rows = db.query(SilverListing).all()
+    to_fix: list[tuple[SilverListing, str, WalkabilityAssessment]] = []
+    for row in rows:
+        walk = WalkabilityAssessment.model_validate(json.loads(row.walkability_json or "{}"))
+        if not force_all and walk.lookup_source in {"arcgis", "openstreetmap"} and walk.latitude is not None:
+            continue
+        if not row.address and not row.zip_code:
+            continue
+        parts = [p for p in (row.address, row.city, row.state or "CA", row.zip_code) if p]
+        if parts:
+            to_fix.append((row, ", ".join(parts) + ", USA", walk))
+
+    semaphore = asyncio.Semaphore(8)
+    headers = {"User-Agent": "Rentora-SouthBay-RentalPipeline/1.0 (local-research-app)"}
+
+    async def _lookup(client: httpx.AsyncClient, query: str):
+        async with semaphore:
+            return await geocode_street_address(client, query)
+
+    geocoded_count = 0
+    if to_fix:
+        async with httpx.AsyncClient(
+            timeout=10.0,
+            headers=headers,
+            verify=build_ssl_context(),
+        ) as client:
+            results = await asyncio.gather(*(_lookup(client, q) for _, q, _ in to_fix))
+
+        for (row, _, walk), (coords, src) in zip(to_fix, results):
+            if coords is not None:
+                walk.latitude, walk.longitude = coords
+                walk.lookup_source = src
+                row.walkability_json = walk.model_dump_json()
+                geocoded_count += 1
+        db.commit()
+
+    rescore_res = rescore_all_listings(db=db, cfg=cfg)
+    return {"geocoded": geocoded_count, "rescored": rescore_res["rescored"]}
 
 
 @app.post("/api/v1/listings/check-dead", tags=["Listings"])

@@ -244,7 +244,7 @@ def deduplicate_existing_listings(
         }
         row_walk = json.loads(row.walkability_json or "{}")
         row_lat, row_lon = row_walk.get("latitude"), row_walk.get("longitude")
-        row_exact_geo = row_walk.get("lookup_source") == "openstreetmap"
+        row_exact_geo = row_walk.get("lookup_source") in {"arcgis", "openstreetmap"}
 
         master: Optional[SilverListing] = None
         for cand in kept:
@@ -266,7 +266,7 @@ def deduplicate_existing_listings(
                 cand_walk = json.loads(cand.walkability_json or "{}")
                 c_lat, c_lon = cand_walk.get("latitude"), cand_walk.get("longitude")
                 if (
-                    cand_walk.get("lookup_source") == "openstreetmap"
+                    cand_walk.get("lookup_source") in {"arcgis", "openstreetmap"}
                     and c_lat is not None
                     and c_lon is not None
                     and haversine_miles(float(row_lat), float(row_lon), float(c_lat), float(c_lon)) <= 0.025
