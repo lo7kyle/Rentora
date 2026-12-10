@@ -63,12 +63,35 @@ _SOUTH_BAY_COORDS: Dict[str, Tuple[float, float, str, str]] = {
     "saratoga": (37.2638, -122.0230, "Saratoga", "CA"),
     "palo alto": (37.4419, -122.1430, "Palo Alto", "CA"),
     "fremont": (37.5485, -121.9886, "Fremont", "CA"),
-    "95134": (37.4050, -121.9460, "San Jose", "CA"),
     "95131": (37.3861, -121.8995, "San Jose", "CA"),
     "95132": (37.4055, -121.8630, "San Jose", "CA"),
+    "95133": (37.3670, -121.8660, "San Jose", "CA"),
+    "95134": (37.4050, -121.9460, "San Jose", "CA"),
+    "95135": (37.3110, -121.7560, "San Jose", "CA"),
+    "95136": (37.2740, -121.8560, "San Jose", "CA"),
+    "95138": (37.2600, -121.7750, "San Jose", "CA"),
+    "95123": (37.2460, -121.8320, "San Jose", "CA"),
+    "95124": (37.2590, -121.9220, "San Jose", "CA"),
+    "95125": (37.2990, -121.8950, "San Jose", "CA"),
+    "95126": (37.3260, -121.9150, "San Jose", "CA"),
+    "95128": (37.3170, -121.9440, "San Jose", "CA"),
+    "95129": (37.3110, -121.9950, "San Jose", "CA"),
+    "95110": (37.3450, -121.9080, "San Jose", "CA"),
+    "95112": (37.3450, -121.8830, "San Jose", "CA"),
+    "95117": (37.3130, -121.9640, "San Jose", "CA"),
     "95050": (37.3510, -121.9550, "Santa Clara", "CA"),
     "95051": (37.3490, -121.9820, "Santa Clara", "CA"),
     "95054": (37.3920, -121.9620, "Santa Clara", "CA"),
+    "94085": (37.3880, -122.0180, "Sunnyvale", "CA"),
+    "94086": (37.3720, -122.0250, "Sunnyvale", "CA"),
+    "94087": (37.3530, -122.0380, "Sunnyvale", "CA"),
+    "94089": (37.4120, -122.0080, "Sunnyvale", "CA"),
+    "95035": (37.4323, -121.8996, "Milpitas", "CA"),
+    "95014": (37.3230, -122.0322, "Cupertino", "CA"),
+    "95008": (37.2872, -121.9500, "Campbell", "CA"),
+    "94040": (37.3790, -122.0870, "Mountain View", "CA"),
+    "94041": (37.3890, -122.0780, "Mountain View", "CA"),
+    "94043": (37.4060, -122.0750, "Mountain View", "CA"),
 }
 
 
@@ -351,12 +374,15 @@ def classify_neighborhood_zone(
     lat: Optional[float],
     lon: Optional[float],
     raw_text: str = "",
+    exact_coords: bool = True,
 ) -> Tuple[bool, str, str, int, list[str], Optional[float]]:
     """Return `(is_preferred_area, tier, note, avoided_penalty, avoided_reasons, freeway_miles)`.
 
-    - Preferred areas receive a positive boost (`+12` in scorer).
+    - Preferred areas (North San Jose & Santa Clara) receive a positive boost (`+12` in scorer).
     - Avoided zones (near SCU/SJSU universities, SJC airport flight path, Valley Fair mall
       traffic, South/East SJ, or >2.5 mi from a major freeway) receive negative points!
+    - Micro-zone proximity checks (SCU/SJSU/SJC/Valley Fair) only run when `exact_coords=True`
+      so coarse city-center fallbacks never falsely flag a listing as next to SJSU.
     """
     city_lower = (city or "").strip().lower()
     zip_clean = (zip_code or "").strip()
@@ -364,10 +390,10 @@ def classify_neighborhood_zone(
 
     penalty = 0
     reasons: list[str] = []
-    fwy_miles = nearest_freeway_distance_miles(lat, lon)
+    fwy_miles = nearest_freeway_distance_miles(lat, lon) if exact_coords else None
 
-    # 1. Check specific avoided proximity zones (universities, airport, major mall traffic)
-    if lat is not None and lon is not None:
+    # 1. Check specific avoided proximity zones ONLY when we have real geocoded coordinates
+    if exact_coords and lat is not None and lon is not None:
         scu_dist = haversine_miles(lat, lon, _SCU_COORDS[0], _SCU_COORDS[1])
         if scu_dist <= 0.9:
             penalty -= 15
@@ -476,6 +502,29 @@ def _analyze_text_safety_signals(parsed: ParsedRentalListing, raw_text: str) -> 
     return has_walkable, has_red_flag
 
 
+async def _geocode_arcgis(
+    client: httpx.AsyncClient,
+    query: str,
+) -> Optional[Tuple[float, float]]:
+    """Resolve an address string into rooftop `(latitude, longitude)` via free ArcGIS GeocodeServer."""
+    response = await client.get(
+        "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates",
+        params={"SingleLine": query, "f": "json", "maxLocations": 1, "countryCode": "USA"},
+    )
+    response.raise_for_status()
+    payload = response.json()
+    candidates = payload.get("candidates") or []
+    if not candidates:
+        return None
+    best = candidates[0]
+    if float(best.get("score", 0)) < 75.0:
+        return None
+    loc = best.get("location") or {}
+    if loc.get("y") is None or loc.get("x") is None:
+        return None
+    return float(loc["y"]), float(loc["x"])
+
+
 async def _geocode_nominatim(
     client: httpx.AsyncClient,
     query: str,
@@ -490,6 +539,28 @@ async def _geocode_nominatim(
     if not payload:
         return None
     return float(payload[0]["lat"]), float(payload[0]["lon"])
+
+
+async def geocode_street_address(
+    client: httpx.AsyncClient,
+    query: str,
+) -> Tuple[Optional[Tuple[float, float]], str]:
+    """Try ArcGIS rooftop geocoder first, then fall back to OpenStreetMap Nominatim."""
+    try:
+        coords = await _geocode_arcgis(client, query)
+        if coords is not None:
+            return coords, "arcgis"
+    except Exception as exc:
+        logger.debug("ArcGIS geocode failed for %r: %s", query, exc)
+
+    try:
+        coords = await _geocode_nominatim(client, query)
+        if coords is not None:
+            return coords, "openstreetmap"
+    except Exception as exc:
+        logger.debug("Nominatim geocode failed for %r: %s", query, exc)
+
+    return None, "heuristic"
 
 
 async def _find_nearby_parks_overpass(
@@ -588,22 +659,28 @@ async def assess_walkability_and_location(
                 headers=headers,
                 verify=build_ssl_context(),
             ) as client:
-                coords = await _geocode_nominatim(client, query)
+                coords, geo_source = await geocode_street_address(client, query)
                 if coords is not None:
                     lat, lon = coords
                     micron_dist = haversine_miles(lat, lon, cfg.micron_lat, cfg.micron_lon)
                     in_focus = in_north_sj_hint or micron_dist <= 5.0
 
-                    parks = await _find_nearby_parks_overpass(
-                        client,
-                        lat,
-                        lon,
-                        cfg.driveable_park_radius_miles,
-                    )
+                    # Isolate Overpass park query so Overpass rate-limits NEVER discard rooftop coords!
+                    parks: list[Tuple[str, float]] = []
+                    try:
+                        parks = await _find_nearby_parks_overpass(
+                            client,
+                            lat,
+                            lon,
+                            cfg.driveable_park_radius_miles,
+                        )
+                    except Exception as park_exc:
+                        logger.debug("Overpass park lookup skipped for %r: %s", query, park_exc)
+
                     nearest_name = parks[0][0] if parks else None
                     nearest_dist = parks[0][1] if parks else None
                     walkable_parks = [p for p in parks if p[1] <= cfg.walkable_park_radius_miles]
-                    has_park = bool(parks)
+                    has_park: Optional[bool] = True if parks else (True if has_walkable_text else None)
 
                     if has_safety_red_flag:
                         safety_msg = "Potential neighborhood/safety red flag detected in listing text"
@@ -616,6 +693,8 @@ async def assess_walkability_and_location(
                         safety_msg = (
                             f"Short-drive (<5 min) park nearby: {nearest_name} ({nearest_dist:.2f} mi)"
                         )
+                    elif has_walkable_text:
+                        safety_msg = "Walkable/park cues detected in listing text"
                     else:
                         safety_msg = (
                             f"No OSM parks tagged within {cfg.driveable_park_radius_miles:.1f} mi; "
@@ -623,7 +702,7 @@ async def assess_walkability_and_location(
                         )
 
                     is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
-                        parsed.city, parsed.zip_code, lat, lon, raw_text
+                        parsed.city, parsed.zip_code, lat, lon, raw_text, exact_coords=True
                     )
                     assessment = WalkabilityAssessment(
                         latitude=lat,
@@ -643,14 +722,14 @@ async def assess_walkability_and_location(
                         nearest_park_distance_miles=nearest_dist,
                         has_walkable_or_short_drive_park=has_park,
                         safety_assessment=safety_msg,
-                        lookup_source="openstreetmap",
+                        lookup_source=geo_source,
                     )
                     _GEO_CACHE[cache_key] = assessment
                     return assessment
         except Exception as exc:
-            logger.info("OSM geo lookup fallback for %r: %s", query, exc)
+            logger.info("Geo lookup fallback for %r: %s", query, exc)
 
-    # Heuristic fallback when geo lookup is disabled or rate-limited/offline
+    # Heuristic fallback when geo lookup is disabled or address could not be geocoded
     fallback_ll = fallback_city_coords(parsed.city, parsed.zip_code)
     est_lat = fallback_ll[0] if fallback_ll else None
     est_lon = fallback_ll[1] if fallback_ll else None
@@ -666,7 +745,7 @@ async def assess_walkability_and_location(
         est_micron_dist = None
 
     is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
-        parsed.city, parsed.zip_code, est_lat, est_lon, raw_text
+        parsed.city, parsed.zip_code, est_lat, est_lon, raw_text, exact_coords=False
     )
 
     return WalkabilityAssessment(
