@@ -256,6 +256,18 @@ class WalkabilityAssessment(BaseModel):
         default=None,
         description="Approximate distance in miles to nearest major South Bay freeway interchange",
     )
+    near_train_tracks: bool = Field(
+        default=False,
+        description="True when property sits immediately adjacent to train/rail tracks (hard rejection)",
+    )
+    nearest_rail_miles: Optional[float] = Field(
+        default=None,
+        description="Distance in miles to nearest South Bay rail/train track corridor",
+    )
+    nearest_rail_corridor: Optional[str] = Field(
+        default=None,
+        description="Name of the nearest rail corridor (e.g., Caltrain, UP Freight, VTA Light Rail)",
+    )
     road_type: str = Field(
         default="unknown",
         description="residential, main_road, or unknown",

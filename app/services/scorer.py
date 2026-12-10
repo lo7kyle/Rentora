@@ -128,6 +128,19 @@ class ScoredRentalListing:
                 "Furnished-only / Actual Home listing (unfurnished required)"
             )
 
+        # Hard Filter 5: Reject properties directly next to train / rail tracks
+        if self.walkability is not None and self.walkability.near_train_tracks:
+            self.is_eligible = False
+            corridor = self.walkability.nearest_rail_corridor or "train tracks"
+            dist_str = (
+                f" ({self.walkability.nearest_rail_miles:.2f} mi)"
+                if self.walkability.nearest_rail_miles is not None
+                else ""
+            )
+            self.rejection_reasons.append(
+                f"Near train tracks: {corridor}{dist_str} (hard no)"
+            )
+
         # Target region advisory warning if outside South Bay list
         if self.listing.city:
             city_lower = self.listing.city.strip().lower()

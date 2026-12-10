@@ -361,6 +361,192 @@ def classify_road_type(address: Optional[str], raw_text: str = "") -> str:
     return "unknown"
 
 
+# Major South Bay rail corridors: (corridor_name, hard_reject_miles, buffer_penalty_miles, polyline_points)
+# Heavy rail / freight corridors use 0.15 mi (~800 ft) hard-no + 0.25 mi horn-buffer penalty;
+# VTA light rail uses 0.08 mi (~420 ft) hard-no.
+_SOUTH_BAY_RAIL_CORRIDORS: tuple[tuple[str, float, float, tuple[tuple[float, float], ...]], ...] = (
+    (
+        "Caltrain / UP Peninsula Tracks",
+        0.15,
+        0.25,
+        (
+            (37.4430, -122.1650),  # Palo Alto
+            (37.4293, -122.1419),  # California Ave
+            (37.4073, -122.1072),  # San Antonio
+            (37.3944, -122.0760),  # Mountain View
+            (37.3784, -122.0308),  # Sunnyvale
+            (37.3708, -121.9972),  # Lawrence
+            (37.3531, -121.9367),  # Santa Clara
+            (37.3423, -121.9146),  # College Park
+            (37.3297, -121.9022),  # San Jose Diridon
+            (37.3117, -121.8839),  # Tamien
+            (37.2842, -121.8422),  # Capitol
+            (37.2524, -121.7975),  # Blossom Hill
+        ),
+    ),
+    (
+        "UP / ACE / Capitol Corridor Tracks",
+        0.15,
+        0.25,
+        (
+            (37.4600, -121.9650),  # Fremont / Drawbridge
+            (37.4265, -121.9752),  # Alviso
+            (37.4067, -121.9672),  # Great America / Tasman
+            (37.3865, -121.9635),  # Lafayette / US-101 crossing
+            (37.3670, -121.9500),  # Lafayette / Agnew
+            (37.3531, -121.9367),  # Santa Clara junction
+        ),
+    ),
+    (
+        "UP Freight / BART Milpitas-Berryessa Tracks",
+        0.15,
+        0.25,
+        (
+            (37.4600, -121.9080),  # Warm Springs / Dixon Landing
+            (37.4340, -121.8940),  # Milpitas / Calaveras
+            (37.4103, -121.8910),  # Milpitas BART / Great Mall
+            (37.3875, -121.8825),  # Hostetter / Lundy
+            (37.3685, -121.8747),  # Berryessa BART / Flea Market
+            (37.3530, -121.8695),  # Mabury / McKee
+            (37.3350, -121.8660),  # Santa Clara St / 28th St
+            (37.3125, -121.8700),  # Story / Phelan
+            (37.3117, -121.8839),  # Tamien junction
+        ),
+    ),
+    (
+        "UP Vasona Freight / VTA Green Line Tracks",
+        0.12,
+        0.20,
+        (
+            (37.3297, -121.9022),  # Diridon
+            (37.3195, -121.9125),  # Race / San Carlos
+            (37.3080, -121.9265),  # Fruitdale / Southwest Expwy
+            (37.2950, -121.9380),  # Bascom / Hamilton
+            (37.2870, -121.9465),  # Downtown Campbell
+            (37.2725, -121.9570),  # Winchester / Sunnyoaks
+        ),
+    ),
+    (
+        "VTA Light Rail Tracks",
+        0.08,
+        0.08,
+        (
+            (37.4130, -122.0255),  # Moffett Park / Tasman
+            (37.4040, -121.9810),  # Tasman / Great America
+            (37.4045, -121.9450),  # Tasman / N First St
+            (37.4105, -121.9160),  # Tasman / Cisco / Alder
+            (37.4110, -121.8920),  # Great Mall / Montague
+            (37.3880, -121.9300),  # N First St / Orchard
+            (37.3740, -121.9195),  # N First St / Metro Airport
+            (37.3530, -121.9045),  # N First St / Gish
+            (37.3380, -121.8915),  # Downtown SJ 1st/2nd St
+        ),
+    ),
+)
+
+_RAIL_TEXT_RED_FLAGS = (
+    "backs up to train tracks",
+    "backs to train tracks",
+    "next to train tracks",
+    "next to the train tracks",
+    "adjacent to train tracks",
+    "adjacent to railroad",
+    "next to railroad",
+    "railroad tracks behind",
+    "train tracks behind",
+    "freight train noise",
+    "train horn noise",
+)
+
+
+def _point_to_segment_miles(
+    lat: float,
+    lon: float,
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+) -> float:
+    """Return shortest distance in miles from `(lat, lon)` to line segment `(lat1,lon1)-(lat2,lon2)`."""
+    cos_lat = math.cos(math.radians((lat1 + lat2) * 0.5))
+    miles_per_deg_lat = 69.0
+    miles_per_deg_lon = 69.0 * cos_lat
+
+    px, py = (lon - lon1) * miles_per_deg_lon, (lat - lat1) * miles_per_deg_lat
+    dx, dy = (lon2 - lon1) * miles_per_deg_lon, (lat2 - lat1) * miles_per_deg_lat
+    seg_len_sq = dx * dx + dy * dy
+    if seg_len_sq <= 1e-12:
+        return math.hypot(px, py)
+    t = max(0.0, min(1.0, (px * dx + py * dy) / seg_len_sq))
+    proj_x, proj_y = t * dx, t * dy
+    return math.hypot(px - proj_x, py - proj_y)
+
+
+def assess_rail_track_proximity(
+    lat: Optional[float],
+    lon: Optional[float],
+    exact_coords: bool = True,
+    raw_text: str = "",
+) -> Tuple[bool, Optional[float], Optional[str], int, Optional[str]]:
+    """Evaluate proximity to South Bay train/rail tracks.
+
+    Returns `(near_train_tracks_hard_no, nearest_rail_miles, nearest_corridor, buffer_penalty, buffer_reason)`.
+    - Only applies coordinate checks when `exact_coords=True` so city-center fallbacks never
+      falsely reject a listing.
+    - Directly adjacent to tracks (`<= 0.15 mi` heavy rail, `<= 0.08 mi` VTA light rail) -> HARD NO.
+    - Inside the heavy-rail horn buffer (`0.15-0.25 mi`) -> `-12` avoided-zone penalty.
+    """
+    text_lower = (raw_text or "").lower()
+    text_flag = any(phrase in text_lower for phrase in _RAIL_TEXT_RED_FLAGS)
+
+    if not exact_coords or lat is None or lon is None:
+        if text_flag:
+            return True, None, "Train tracks noted in listing", 0, None
+        return False, None, None, 0, None
+
+    best_dist: Optional[float] = None
+    best_corridor: Optional[str] = None
+    hard_no = text_flag
+    hard_corridor: Optional[str] = "Train tracks noted in listing" if text_flag else None
+    hard_dist: Optional[float] = None
+    buffer_penalty = 0
+    buffer_reason: Optional[str] = None
+
+    for corridor_name, hard_thresh, buffer_thresh, points in _SOUTH_BAY_RAIL_CORRIDORS:
+        corridor_min = min(
+            _point_to_segment_miles(lat, lon, points[i][0], points[i][1], points[i + 1][0], points[i + 1][1])
+            for i in range(len(points) - 1)
+        )
+        if best_dist is None or corridor_min < best_dist:
+            best_dist = corridor_min
+            best_corridor = corridor_name
+        if corridor_min <= hard_thresh:
+            hard_no = True
+            if hard_dist is None or corridor_min < hard_dist:
+                hard_dist = corridor_min
+                hard_corridor = corridor_name
+        elif corridor_min <= buffer_thresh and buffer_penalty == 0:
+            buffer_penalty = -12
+            buffer_reason = f"Close to {corridor_name} ({corridor_min:.2f} mi)"
+
+    if hard_no:
+        return (
+            True,
+            round(hard_dist if hard_dist is not None else (best_dist or 0.0), 3) if (hard_dist is not None or best_dist is not None) else None,
+            hard_corridor or best_corridor,
+            0,
+            None,
+        )
+
+    return (
+        False,
+        round(best_dist, 3) if best_dist is not None else None,
+        best_corridor,
+        buffer_penalty,
+        buffer_reason,
+    )
+
+
 def nearest_freeway_distance_miles(lat: Optional[float], lon: Optional[float]) -> Optional[float]:
     """Return distance in miles to the nearest major South Bay freeway interchange."""
     if lat is None or lon is None:
@@ -418,6 +604,14 @@ def classify_neighborhood_zone(
     if fwy_miles is not None and fwy_miles > 2.5:
         penalty -= 8
         reasons.append(f"Far from freeway ({fwy_miles:.1f} mi)")
+
+    # 2b. Check heavy-rail horn buffer (0.15-0.25 mi gets negative points; <=0.15 mi is a hard-no in scorer)
+    _, _, _, rail_buf_pen, rail_buf_reason = assess_rail_track_proximity(
+        lat, lon, exact_coords=exact_coords, raw_text=raw_text
+    )
+    if rail_buf_pen < 0 and rail_buf_reason:
+        penalty += rail_buf_pen
+        reasons.append(rail_buf_reason)
 
     # 3. Check South San Jose / East San Jose
     is_south_sj = (
@@ -704,6 +898,9 @@ async def assess_walkability_and_location(
                     is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
                         parsed.city, parsed.zip_code, lat, lon, raw_text, exact_coords=True
                     )
+                    near_rail, rail_mi, rail_corridor, _, _ = assess_rail_track_proximity(
+                        lat, lon, exact_coords=True, raw_text=raw_text
+                    )
                     assessment = WalkabilityAssessment(
                         latitude=lat,
                         longitude=lon,
@@ -716,6 +913,9 @@ async def assess_walkability_and_location(
                         avoided_zone_penalty=avoid_pen,
                         avoided_zone_reasons=avoid_reasons,
                         nearest_freeway_miles=fwy_mi,
+                        near_train_tracks=near_rail,
+                        nearest_rail_miles=rail_mi,
+                        nearest_rail_corridor=rail_corridor,
                         road_type=road_type,
                         nearby_parks=[f"{name} ({dist:.2f} mi)" for name, dist in parks[:6]],
                         nearest_park_name=nearest_name,
@@ -747,6 +947,9 @@ async def assess_walkability_and_location(
     is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
         parsed.city, parsed.zip_code, est_lat, est_lon, raw_text, exact_coords=False
     )
+    near_rail, rail_mi, rail_corridor, _, _ = assess_rail_track_proximity(
+        est_lat, est_lon, exact_coords=False, raw_text=raw_text
+    )
 
     return WalkabilityAssessment(
         latitude=est_lat,
@@ -760,6 +963,9 @@ async def assess_walkability_and_location(
         avoided_zone_penalty=avoid_pen,
         avoided_zone_reasons=avoid_reasons,
         nearest_freeway_miles=fwy_mi,
+        near_train_tracks=near_rail,
+        nearest_rail_miles=rail_mi,
+        nearest_rail_corridor=rail_corridor,
         road_type=road_type,
         has_walkable_or_short_drive_park=True if has_walkable_text else None,
         safety_assessment=(
