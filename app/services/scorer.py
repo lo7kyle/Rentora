@@ -121,6 +121,13 @@ class ScoredRentalListing:
                 f"drops to ${effective_cost:,.2f}/mo net effective ({self.listing.concession_deal})."
             )
 
+        # Hard Filter 4: Reject furnished-only / "Actual Home" listings
+        if self.listing.is_furnished_only:
+            self.is_eligible = False
+            self.rejection_reasons.append(
+                "Furnished-only / Actual Home listing (unfurnished required)"
+            )
+
         # Target region advisory warning if outside South Bay list
         if self.listing.city:
             city_lower = self.listing.city.strip().lower()

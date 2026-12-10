@@ -148,6 +148,14 @@ class ParsedRentalListing(BaseModel):
         default=False,
         description="Whether the property has a private fenced yard",
     )
+    is_furnished_only: bool = Field(
+        default=False,
+        description=(
+            "True if the listing only comes furnished (e.g., 'Actual Home' / 'Actual Homes', "
+            "Blueground, Landing, or 'fully furnished' with no unfurnished option). "
+            "False if unfurnished or 'furnished/unfurnished' is offered."
+        ),
+    )
     laundry: LaundryType = Field(
         default=LaundryType.UNKNOWN,
         description="Laundry facilities available",

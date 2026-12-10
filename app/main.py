@@ -294,6 +294,7 @@ def rescore_all_listings(
 ) -> dict[str, int]:
     """Re-evaluate neighborhood zones, road types, Micron commute, and scores for all listings."""
     from app.schemas import ParsedRentalListing, WalkabilityAssessment
+    from app.services.parser import detect_furnished_only
 
     rows = db.query(SilverListing).all()
     for row in rows:
@@ -320,6 +321,13 @@ def rescore_all_listings(
         walk.nearest_freeway_miles = fwy_mi
         walk.road_type = classify_road_type(row.address, row.llm_summary)
 
+        # Re-evaluate furnished-only / Actual Home detection across stored title, summary, and URLs
+        row.is_furnished_only = bool(row.is_furnished_only) or detect_furnished_only(
+            row.llm_summary or "",
+            title=row.title or "",
+            source_url=row.source_urls_json or "",
+        )
+
         parsed = ParsedRentalListing(
             title=row.title,
             address=row.address,
@@ -337,6 +345,7 @@ def rescore_all_listings(
             dogs_allowed=row.dogs_allowed,
             dog_restrictions=row.dog_restrictions,
             has_fenced_yard=row.has_fenced_yard,
+            is_furnished_only=row.is_furnished_only,
             laundry=row.laundry,
             parking=row.parking,
             llm_summary=row.llm_summary,

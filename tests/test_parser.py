@@ -6,6 +6,7 @@ from app.config import Settings
 from app.schemas import LaundryType, ParkingType, ParsedRentalListing, RawListingInput
 from app.services import parser as parser_module
 from app.services.parser import (
+    detect_furnished_only,
     extract_address_from_url,
     extract_dog_weight_limit_lbs,
     fallback_parse_listing,
@@ -155,3 +156,14 @@ def test_extract_address_from_zillow_redfin_and_zumper_urls() -> None:
         "state": "CA",
         "zip_code": "95110",
     }
+
+
+def test_detect_furnished_only_flags_actual_homes_and_allows_unfurnished_option() -> None:
+    assert detect_furnished_only("Hosted by Actual Home - turnkey 2bd/2ba corporate rental") is True
+    assert detect_furnished_only("Move-in ready Actual Homes townhouse in Santa Clara") is True
+    assert detect_furnished_only("Executive 2BR/2BA Fully Furnished Condo in North San Jose") is True
+    assert detect_furnished_only("Beautiful 2bd/2ba home, comes furnished, dogs allowed") is True
+    # Listings that explicitly allow unfurnished must NOT be rejected
+    assert detect_furnished_only("Cozy furnished/unfurnished 3bd/2ba house with yard") is False
+    assert detect_furnished_only("Available unfurnished or furnished upon request") is False
+    assert detect_furnished_only("Standard 3bd/2ba townhome with garage and fenced patio") is False

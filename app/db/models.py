@@ -59,6 +59,7 @@ class SilverListing(Base):
     dog_weight_limit_lbs: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     toto_eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     has_fenced_yard: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_furnished_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     laundry: Mapped[str] = mapped_column(String(50), nullable=False, default="UNKNOWN")
     parking: Mapped[str] = mapped_column(String(50), nullable=False, default="UNKNOWN")
     llm_summary: Mapped[str] = mapped_column(Text, nullable=False)

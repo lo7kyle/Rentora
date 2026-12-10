@@ -216,3 +216,56 @@ def test_concession_deal_brings_base_rent_under_budget_with_reasoning() -> None:
     assert scored.score_breakdown["move_in_deal_bonus"] == 5
     assert scored.price_per_sqft == round(4537.5 / 1700, 2)
     assert any("Qualifies via move-in deal" in w for w in scored.warnings)
+
+
+def test_furnished_only_actual_home_listing_is_hard_rejected() -> None:
+    cfg = _base_settings()
+    listing = ParsedRentalListing(
+        title="Actual Home - 2BR/2BA Furnished Condo in Santa Clara",
+        address="20800 Homestead Rd",
+        city="Santa Clara",
+        state="CA",
+        zip_code="95050",
+        price_monthly=4100.0,
+        bedrooms=2,
+        bathrooms=2.0,
+        dogs_allowed=True,
+        is_furnished_only=True,
+        laundry=LaundryType.IN_UNIT,
+        parking=ParkingType.GARAGE,
+        llm_summary="Fully furnished Actual Home corporate rental.",
+    )
+    scored = ScoredRentalListing(listing, settings=cfg)
+
+    assert scored.is_eligible is False
+    assert scored.score == 0
+    assert any("Furnished-only" in r or "Actual Home" in r for r in scored.rejection_reasons)
+
+
+def test_ziprent_platform_detection_and_dynamic_source_builder() -> None:
+    from app.db.models import SearchPreferences
+    from app.services.ingestor import _detect_platform_from_url
+    from app.services.preferences import build_dynamic_location_sources
+
+    assert _detect_platform_from_url("https://ziprent.com/listings/12345") == "ZipRent"
+
+    prefs = SearchPreferences(
+        location_query="North San Jose, CA",
+        radius_miles=10.0,
+        max_monthly_rent=4800.0,
+        min_bedrooms=2,
+        min_bathrooms=2.0,
+        toto_weight_lbs=22.0,
+        dogs_required=True,
+    )
+    sources = build_dynamic_location_sources(
+        city="San Jose",
+        state="CA",
+        zip_code="95134",
+        radius_miles=10.0,
+        prefs=prefs,
+        selected_platforms={"ZipRent"},
+    )
+    assert len(sources) == 1
+    assert sources[0]["platform"] == "ZipRent"
+    assert sources[0]["target"] == "https://ziprent.com/listings"

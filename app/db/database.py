@@ -57,6 +57,7 @@ def init_db(target_engine=None) -> None:
             "is_favorite": "BOOLEAN DEFAULT 0",
             "contact_info": "VARCHAR(255)",
             "application_url": "VARCHAR(1024)",
+            "is_furnished_only": "BOOLEAN DEFAULT 0",
         }
         with active_engine.begin() as conn:
             for col_name, col_type in migrations.items():
