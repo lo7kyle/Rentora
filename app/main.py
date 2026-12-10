@@ -294,6 +294,7 @@ def rescore_all_listings(
 ) -> dict[str, int]:
     """Re-evaluate neighborhood zones, road types, Micron commute, and scores for all listings."""
     from app.schemas import ParsedRentalListing, WalkabilityAssessment
+    from app.services.geo import assess_rail_track_proximity
     from app.services.parser import detect_furnished_only
 
     rows = db.query(SilverListing).all()
@@ -313,12 +314,18 @@ def rescore_all_listings(
         is_pref, tier, note, avoid_pen, avoid_reasons, fwy_mi = classify_neighborhood_zone(
             row.city, row.zip_code, walk.latitude, walk.longitude, row.llm_summary, exact_coords=exact_geo
         )
+        near_rail, rail_mi, rail_corridor, _, _ = assess_rail_track_proximity(
+            walk.latitude, walk.longitude, exact_coords=exact_geo, raw_text=row.llm_summary or ""
+        )
         walk.is_preferred_area = is_pref
         walk.neighborhood_tier = tier
         walk.neighborhood_note = note
         walk.avoided_zone_penalty = avoid_pen
         walk.avoided_zone_reasons = avoid_reasons
         walk.nearest_freeway_miles = fwy_mi
+        walk.near_train_tracks = near_rail
+        walk.nearest_rail_miles = rail_mi
+        walk.nearest_rail_corridor = rail_corridor
         walk.road_type = classify_road_type(row.address, row.llm_summary)
 
         # Re-evaluate furnished-only / Actual Home detection across stored title, summary, and URLs

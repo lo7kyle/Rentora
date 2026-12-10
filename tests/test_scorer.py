@@ -269,3 +269,53 @@ def test_ziprent_platform_detection_and_dynamic_source_builder() -> None:
     assert len(sources) == 1
     assert sources[0]["platform"] == "ZipRent"
     assert sources[0]["target"] == "https://ziprent.com/listings"
+
+
+def test_train_track_proximity_hard_rejects_and_penalizes_horn_buffer() -> None:
+    from app.services.geo import assess_rail_track_proximity, classify_neighborhood_zone
+
+    # Directly next to Caltrain / UP tracks near Santa Clara Station (~0.02 mi)
+    near_hard, dist, corridor, _, _ = assess_rail_track_proximity(37.3532, -121.9369, exact_coords=True)
+    assert near_hard is True
+    assert dist is not None and dist <= 0.15
+    assert corridor is not None and "Caltrain" in corridor
+
+    cfg = _base_settings()
+    listing = ParsedRentalListing(
+        title="Trackside Townhome",
+        address="1001 Railroad Ave",
+        city="Santa Clara",
+        state="CA",
+        zip_code="95050",
+        price_monthly=4100.0,
+        bedrooms=3,
+        bathrooms=2.0,
+        dogs_allowed=True,
+        laundry=LaundryType.IN_UNIT,
+        parking=ParkingType.GARAGE,
+        llm_summary="Townhome right beside Caltrain tracks.",
+    )
+    walk = WalkabilityAssessment(
+        latitude=37.3532,
+        longitude=-121.9369,
+        near_train_tracks=True,
+        nearest_rail_miles=dist,
+        nearest_rail_corridor=corridor,
+    )
+    scored = ScoredRentalListing(listing, walkability=walk, settings=cfg)
+    assert scored.is_eligible is False
+    assert scored.score == 0
+    assert any("train tracks" in r.lower() for r in scored.rejection_reasons)
+
+    # Horn buffer (~0.20 mi from Caltrain in Sunnyvale) -> eligible, but -12 avoided-zone penalty
+    near_buf, buf_dist, _, buf_pen, buf_reason = assess_rail_track_proximity(37.3755, -122.0308, exact_coords=True)
+    assert near_buf is False
+    assert buf_dist is not None and 0.15 < buf_dist <= 0.25
+    assert buf_pen == -12
+    assert buf_reason is not None
+
+    _, _, _, zone_pen, zone_reasons, _ = classify_neighborhood_zone(
+        "Sunnyvale", "94086", 37.3755, -122.0308, exact_coords=True
+    )
+    assert zone_pen <= -12
+    assert any("Caltrain" in r for r in zone_reasons)
