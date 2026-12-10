@@ -196,8 +196,18 @@
       <!-- DEDICATED FILTER BAR (Controls Map & List Display Only — Never Scrapes) -->
       <section class="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-xs space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Filter Map &amp; List</span>
+          <div class="flex items-center gap-2.5">
+            <button
+              type="button"
+              id="toggleFiltersBtn"
+              onclick="toggleFilterDrawer()"
+              aria-expanded="true"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-xs font-bold text-slate-800 transition"
+            >
+              <span id="filterChevron" class="inline-block transition-transform duration-150">&#9662;</span>
+              <span>Filter Map &amp; List</span>
+              <span id="activeFilterBadge" class="hidden px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold">0</span>
+            </button>
             <button onclick="resetDisplayFilters()" class="text-[11px] font-medium text-blue-600 hover:underline">Reset Filters</button>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -215,52 +225,60 @@
           </div>
         </div>
 
-        <!-- Home Type Pills + Quick Attribute Chips + Website Filter Pills -->
-        <div class="grid lg:grid-cols-3 gap-3 pt-2 border-t border-slate-100 text-xs">
+        <!-- Collapsible Filter Drawer: Statuses, Home Types, Quick Filters, Websites -->
+        <div id="filterDrawerBody" class="space-y-3 pt-2 border-t border-slate-100 text-xs">
+          <!-- Status Filter Row (Toggle any status on/off, or 1-click presets) -->
           <div>
-            <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Home Types</div>
-            <div id="filterHomeTypePills" class="flex flex-wrap gap-1.5"></div>
-          </div>
-          <div>
-            <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Quick Filters</div>
-            <div class="flex flex-wrap gap-1.5">
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
-                <input type="checkbox" id="filterEligible" onchange="applyFiltersAndRender()" class="accent-emerald-600" />
-                <span>Eligible</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
-                <input type="checkbox" id="filterFavorites" onchange="applyFiltersAndRender()" class="accent-rose-500" />
-                <span>&#9733; Favorites</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
-                <input type="checkbox" id="filterShowings" onchange="applyFiltersAndRender()" class="accent-blue-600" />
-                <span>Has Showing</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
-                <input type="checkbox" id="filterApplied" onchange="applyFiltersAndRender()" class="accent-amber-600" />
-                <span>Applied</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
-                <input type="checkbox" id="filterDealsOnly" onchange="applyFiltersAndRender()" class="accent-indigo-600" />
-                <span>Deals</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
-                <input type="checkbox" id="filterYardOnly" onchange="applyFiltersAndRender()" class="accent-emerald-600" />
-                <span>Fenced Yard</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
-                <input type="checkbox" id="filterLaundryOnly" onchange="applyFiltersAndRender()" class="accent-sky-600" />
-                <span>In-Unit W/D</span>
-              </label>
-              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
-                <input type="checkbox" id="filterHideNotInterested" onchange="applyFiltersAndRender()" class="accent-slate-700" />
-                <span>Hide Not Interested</span>
-              </label>
+            <div class="flex flex-wrap items-center gap-2 mb-1.5">
+              <span class="text-[11px] font-semibold text-slate-400">Status</span>
+              <span class="text-slate-300">|</span>
+              <button type="button" onclick="setStatusPreset('all')" class="text-[11px] font-medium text-blue-600 hover:underline">All</button>
+              <button type="button" onclick="setStatusPreset('active')" class="text-[11px] font-medium text-blue-600 hover:underline">Active Only</button>
+              <button type="button" onclick="setStatusPreset('interested')" class="text-[11px] font-medium text-blue-600 hover:underline">Interested Only</button>
+              <button type="button" onclick="setStatusPreset('applied')" class="text-[11px] font-medium text-blue-600 hover:underline">Applied / Toured</button>
             </div>
+            <div id="filterStatusPills" class="flex flex-wrap gap-1.5"></div>
           </div>
-          <div>
-            <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Show Websites</div>
-            <div id="filterPlatformPills" class="flex flex-wrap gap-1.5"></div>
+
+          <!-- Home Type Pills + Quick Attribute Chips + Website Filter Pills -->
+          <div class="grid lg:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Home Types</div>
+              <div id="filterHomeTypePills" class="flex flex-wrap gap-1.5"></div>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Quick Filters</div>
+              <div class="flex flex-wrap gap-1.5">
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                  <input type="checkbox" id="filterEligible" onchange="applyFiltersAndRender()" class="accent-emerald-600" />
+                  <span>Eligible</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                  <input type="checkbox" id="filterFavorites" onchange="applyFiltersAndRender()" class="accent-rose-500" />
+                  <span>&#9733; Favorites</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                  <input type="checkbox" id="filterShowings" onchange="applyFiltersAndRender()" class="accent-blue-600" />
+                  <span>Has Showing</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                  <input type="checkbox" id="filterDealsOnly" onchange="applyFiltersAndRender()" class="accent-indigo-600" />
+                  <span>Deals</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                  <input type="checkbox" id="filterYardOnly" onchange="applyFiltersAndRender()" class="accent-emerald-600" />
+                  <span>Fenced Yard</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 cursor-pointer font-medium text-slate-700">
+                  <input type="checkbox" id="filterLaundryOnly" onchange="applyFiltersAndRender()" class="accent-sky-600" />
+                  <span>In-Unit W/D</span>
+                </label>
+              </div>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold text-slate-400 mb-1.5">Show Websites</div>
+              <div id="filterPlatformPills" class="flex flex-wrap gap-1.5"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -606,6 +624,8 @@
     // Independent display-filter state (separate from Scrape Studio config!)
     let displayHomeTypes = new Set(Object.keys(HOME_TYPE_LABELS));
     let displayPlatforms = new Set(); // empty = show all platforms
+    let displayStatuses = new Set(STATUS_OPTIONS); // all statuses visible by default
+    let filterDrawerCollapsed = false;
 
     // Leaflet map state
     let map = null;
@@ -791,7 +811,78 @@
     }
 
     /* ---------------- DISPLAY FILTER CONTROLS (Section 1) ---------------- */
+    const STATUS_PILL_STYLES = {
+      NEW: "bg-slate-800 text-white border-slate-800",
+      INTERESTED: "bg-blue-600 text-white border-blue-600",
+      TOURED: "bg-indigo-600 text-white border-indigo-600",
+      APPLIED: "bg-amber-600 text-white border-amber-600",
+      WAITLISTED: "bg-purple-600 text-white border-purple-600",
+      NOT_INTERESTED: "bg-rose-600 text-white border-rose-600",
+      REJECTED: "bg-slate-600 text-white border-slate-600",
+      ARCHIVED: "bg-slate-500 text-white border-slate-500",
+    };
+
+    const STATUS_DISPLAY_NAMES = {
+      NEW: "New",
+      INTERESTED: "Interested",
+      TOURED: "Toured",
+      APPLIED: "Applied",
+      WAITLISTED: "Waitlisted",
+      NOT_INTERESTED: "Not Interested",
+      REJECTED: "Rejected",
+      ARCHIVED: "Archived",
+    };
+
+    function toggleFilterDrawer() {
+      filterDrawerCollapsed = !filterDrawerCollapsed;
+      const body = document.getElementById("filterDrawerBody");
+      const chevron = document.getElementById("filterChevron");
+      const btn = document.getElementById("toggleFiltersBtn");
+      body.classList.toggle("hidden", filterDrawerCollapsed);
+      chevron.style.transform = filterDrawerCollapsed ? "rotate(-90deg)" : "rotate(0deg)";
+      btn.setAttribute("aria-expanded", String(!filterDrawerCollapsed));
+      if (map) setTimeout(() => map.invalidateSize(), 120);
+    }
+
+    function updateActiveFilterBadge() {
+      let count = 0;
+      if (displayStatuses.size < STATUS_OPTIONS.length) count++;
+      if (displayHomeTypes.size < Object.keys(HOME_TYPE_LABELS).length) count++;
+      if (displayPlatforms.size > 0) count++;
+      ["filterEligible", "filterFavorites", "filterShowings", "filterDealsOnly", "filterYardOnly", "filterLaundryOnly"].forEach(id => {
+        if (document.getElementById(id)?.checked) count++;
+      });
+      if (document.getElementById("searchTextInput")?.value.trim()) count++;
+      if (document.getElementById("displayMaxRent")?.value.trim()) count++;
+      const badge = document.getElementById("activeFilterBadge");
+      if (badge) {
+        badge.textContent = String(count);
+        badge.classList.toggle("hidden", count === 0);
+      }
+    }
+
     function renderDisplayFilterPills() {
+      const statusCounts = {};
+      STATUS_OPTIONS.forEach(s => { statusCounts[s] = 0; });
+      allListings.forEach(l => {
+        const st = l.application_status || "NEW";
+        statusCounts[st] = (statusCounts[st] || 0) + 1;
+      });
+      const statusContainer = document.getElementById("filterStatusPills");
+      if (statusContainer) {
+        statusContainer.innerHTML = STATUS_OPTIONS.map(st => {
+          const active = displayStatuses.has(st);
+          const label = STATUS_DISPLAY_NAMES[st] || st;
+          const cnt = statusCounts[st] || 0;
+          const activeCls = STATUS_PILL_STYLES[st] || "bg-slate-900 text-white border-slate-900";
+          return `
+            <button type="button" onclick="toggleDisplayStatus('${st}')" class="px-2.5 py-1 rounded-full border text-xs font-medium transition ${
+              active ? activeCls : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100 line-through decoration-slate-400/70"
+            }">${label} <span class="opacity-75 text-[10px]">(${cnt})</span></button>
+          `;
+        }).join("");
+      }
+
       const htContainer = document.getElementById("filterHomeTypePills");
       htContainer.innerHTML = Object.entries(HOME_TYPE_LABELS).map(([key, label]) => {
         const active = displayHomeTypes.has(key);
@@ -817,6 +908,30 @@
           }">${escapeHtml(plat)}</button>
         `;
       }).join("");
+    }
+
+    function toggleDisplayStatus(statusKey) {
+      if (displayStatuses.has(statusKey)) {
+        displayStatuses.delete(statusKey);
+      } else {
+        displayStatuses.add(statusKey);
+      }
+      renderDisplayFilterPills();
+      applyFiltersAndRender();
+    }
+
+    function setStatusPreset(preset) {
+      if (preset === "all") {
+        displayStatuses = new Set(STATUS_OPTIONS);
+      } else if (preset === "active") {
+        displayStatuses = new Set(["NEW", "INTERESTED", "TOURED", "APPLIED", "WAITLISTED"]);
+      } else if (preset === "interested") {
+        displayStatuses = new Set(["INTERESTED"]);
+      } else if (preset === "applied") {
+        displayStatuses = new Set(["TOURED", "APPLIED", "WAITLISTED"]);
+      }
+      renderDisplayFilterPills();
+      applyFiltersAndRender();
     }
 
     function toggleDisplayHomeType(key) {
@@ -847,7 +962,8 @@
     function resetDisplayFilters() {
       displayHomeTypes = new Set(Object.keys(HOME_TYPE_LABELS));
       displayPlatforms = new Set();
-      ["filterEligible", "filterFavorites", "filterShowings", "filterApplied", "filterDealsOnly", "filterYardOnly", "filterLaundryOnly", "filterHideNotInterested"].forEach(id => {
+      displayStatuses = new Set(STATUS_OPTIONS);
+      ["filterEligible", "filterFavorites", "filterShowings", "filterDealsOnly", "filterYardOnly", "filterLaundryOnly"].forEach(id => {
         document.getElementById(id).checked = false;
       });
       document.getElementById("searchTextInput").value = "";
@@ -965,14 +1081,13 @@
       const eligibleOnly = document.getElementById("filterEligible").checked;
       const favOnly = document.getElementById("filterFavorites").checked;
       const showingsOnly = document.getElementById("filterShowings").checked;
-      const appliedOnly = document.getElementById("filterApplied").checked;
       const dealsOnly = document.getElementById("filterDealsOnly").checked;
       const yardOnly = document.getElementById("filterYardOnly").checked;
       const laundryOnly = document.getElementById("filterLaundryOnly").checked;
-      const hideNotInterested = document.getElementById("filterHideNotInterested").checked;
       const searchTxt = document.getElementById("searchTextInput").value.trim().toLowerCase();
       const maxDisplayRent = parseFloat(document.getElementById("displayMaxRent").value) || null;
       const sortBy = document.getElementById("sortSelect").value;
+      updateActiveFilterBadge();
 
       const activeRent = item => (
         item.parsed.effective_price_monthly && item.parsed.effective_price_monthly < item.parsed.price_monthly
@@ -983,14 +1098,13 @@
       let filtered = allListings.filter(item => {
         const p = item.parsed;
         const s = item.scoring;
+        if (!displayStatuses.has(item.application_status || "NEW")) return false;
         if (eligibleOnly && !s.is_eligible) return false;
         if (favOnly && !item.is_favorite) return false;
         if (showingsOnly && !item.showing_at) return false;
-        if (appliedOnly && !["APPLIED", "WAITLISTED", "TOURED"].includes(item.application_status)) return false;
         if (dealsOnly && !p.concession_deal) return false;
         if (yardOnly && !p.has_fenced_yard) return false;
         if (laundryOnly && p.laundry !== "IN_UNIT") return false;
-        if (hideNotInterested && item.application_status === "NOT_INTERESTED") return false;
         if (maxDisplayRent && activeRent(item) > maxDisplayRent) return false;
         if (displayHomeTypes.size > 0 && !displayHomeTypes.has(p.home_type || "OTHER")) return false;
         if (displayPlatforms.size > 0 && item.source_platforms && item.source_platforms.length > 0) {
