@@ -84,6 +84,7 @@ def test_full_ingest_dedup_application_tracking_and_alerts(tmp_path: Path) -> No
         assert u_data["application_status"] == "APPLIED"
         assert u_data["applied_at"] is not None
         assert u_data["showing_at"] is not None
+        assert u_data["showing_at"].endswith(("Z", "+00:00"))
         assert u_data["is_favorite"] is True
         assert u_data["contact_info"] == "Jane Doe (408-555-0199)"
         assert u_data["application_url"] == "https://apply.example.com/123"
