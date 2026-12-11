@@ -38,11 +38,17 @@ class ScoredRentalListing:
         raw_text: str = "",
         walkability: Optional[WalkabilityAssessment] = None,
         settings: Optional[Settings] = None,
+        scam_risk_score: int = 0,
+        scam_risk_level: str = "LOW",
+        scam_flags: Optional[list[str]] = None,
     ):
         self.listing = listing
         self.raw_text = raw_text
         self.walkability = walkability
         self.settings = settings or get_settings()
+        self.scam_risk_score: int = int(scam_risk_score or 0)
+        self.scam_risk_level: str = (scam_risk_level or "LOW").upper()
+        self.scam_flags: list[str] = list(scam_flags or [])
 
         self.is_eligible: bool = True
         self.rejection_reasons: list[str] = []
@@ -139,6 +145,18 @@ class ScoredRentalListing:
             )
             self.rejection_reasons.append(
                 f"Near train tracks: {corridor}{dist_str} (hard no)"
+            )
+
+        # Hard Filter 6: Reject HIGH scam-risk listings (Scam Shield)
+        if self.scam_risk_level == "HIGH" or self.scam_risk_score >= 55:
+            self.is_eligible = False
+            top_flags = "; ".join(self.scam_flags[:2]) if self.scam_flags else "Multiple scam signals"
+            self.rejection_reasons.append(
+                f"High scam risk ({self.scam_risk_score}/100): {top_flags}"
+            )
+        elif self.scam_risk_level == "MEDIUM" or self.scam_risk_score >= 30:
+            self.warnings.append(
+                f"Scam caution ({self.scam_risk_score}/100): verify address on Zillow/Redfin before paying any fee or deposit."
             )
 
         # Target region advisory warning if outside South Bay list
@@ -257,6 +275,8 @@ class ScoredRentalListing:
         breakdown["avoided_zone_penalty"] = avoided_zone_penalty
         breakdown["road_type_bonus"] = road_type_bonus
         breakdown["walkable_park_bonus"] = park_bonus
+        if self.scam_risk_level == "MEDIUM" or 30 <= self.scam_risk_score < 55:
+            breakdown["scam_caution_penalty"] = -20
 
         self.score_breakdown = breakdown
         self.score = sum(breakdown.values())
@@ -272,4 +292,7 @@ class ScoredRentalListing:
             price_per_sqft=self.price_per_sqft,
             dog_weight_limit_lbs=self.dog_weight_limit_lbs,
             toto_eligible=self.toto_eligible,
+            scam_risk_score=self.scam_risk_score,
+            scam_risk_level=self.scam_risk_level,
+            scam_flags=self.scam_flags,
         )

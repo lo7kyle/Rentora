@@ -319,3 +319,90 @@ def test_train_track_proximity_hard_rejects_and_penalizes_horn_buffer() -> None:
     )
     assert zone_pen <= -12
     assert any("Caltrain" in r for r in zone_reasons)
+
+
+def test_scam_shield_rejects_santa_clara_craigslist_scams_and_allows_legit_mls() -> None:
+    from app.schemas import HomeType
+    from app.services.scam_detector import assess_scam_risk
+
+    cfg = _base_settings()
+
+    # Classic Craigslist Santa Clara scam: $2,500 3bd/2ba house, no address, $200 app fee, truncated text
+    scam_listing = ParsedRentalListing(
+        title="AFFORDABLE RENTAL",
+        address=None,
+        city="Santa Clara",
+        state="CA",
+        zip_code="95050",
+        price_monthly=2500.0,
+        bedrooms=3,
+        bathrooms=2.0,
+        home_type=HomeType.SINGLE_FAMILY,
+        dogs_allowed=True,
+        laundry=LaundryType.IN_UNIT,
+        parking=ParkingType.GARAGE,
+        llm_summary="Affordable 3bd/2ba house in Santa Clara.",
+    )
+    raw_scam = (
+        "Title: $2,500 / 3br - AFFORDABLE RENTAL (santa clara)\n"
+        "Attributes: 3BR / 2Ba | application fee details: | $200/Adult\n"
+        "Description:\nReady to be rented now 3 Br - 2 Ba home. Tenant is re"
+    )
+    risk, level, flags = assess_scam_risk(scam_listing, raw_text=raw_scam, source_platforms=["Craigslist"])
+    assert level == "HIGH"
+    assert risk >= 55
+    assert any("application fee" in f.lower() for f in flags)
+    assert any("too-good-to-be-true" in f.lower() for f in flags)
+
+    scored_scam = ScoredRentalListing(
+        scam_listing,
+        raw_text=raw_scam,
+        settings=cfg,
+        scam_risk_score=risk,
+        scam_risk_level=level,
+        scam_flags=flags,
+    )
+    assert scored_scam.is_eligible is False
+    assert scored_scam.score == 0
+    assert any("scam" in r.lower() for r in scored_scam.rejection_reasons)
+
+    # Spam-symbol obfuscated Craigslist title
+    spam_title_listing = ParsedRentalListing(
+        title="Beautiful 3-bedroom 2-bath",
+        address=None,
+        city="Santa Clara",
+        state="CA",
+        price_monthly=3542.0,
+        bedrooms=3,
+        bathrooms=2.0,
+        home_type=HomeType.SINGLE_FAMILY,
+        dogs_allowed=True,
+        llm_summary="Nice home.",
+    )
+    raw_spam = "Title: $3,542 / 3br - 1340ft 2 - +beautiful&3-bedrm+, 2-bath+& (Santa Clara, CA)\nDescription:\nGreat home with"
+    risk2, level2, flags2 = assess_scam_risk(spam_title_listing, raw_text=raw_spam, source_platforms=["Craigslist"])
+    assert level2 == "HIGH"
+    assert risk2 >= 55
+    assert any("evasion" in f.lower() for f in flags2)
+
+    # Legitimate Redfin listing should remain LOW risk (0)
+    legit_listing = ParsedRentalListing(
+        title="552 Mill River Ln, San Jose, CA 95134",
+        address="552 Mill River Ln",
+        city="North San Jose",
+        state="CA",
+        zip_code="95134",
+        price_monthly=4350.0,
+        bedrooms=3,
+        bathrooms=2.5,
+        home_type=HomeType.TOWNHOUSE,
+        square_feet=1650,
+        dogs_allowed=True,
+        laundry=LaundryType.IN_UNIT,
+        parking=ParkingType.GARAGE,
+        llm_summary="Spacious Rivermark townhome with attached 2-car garage.",
+    )
+    risk3, level3, flags3 = assess_scam_risk(legit_listing, raw_text="Verified Redfin rental.", source_platforms=["Redfin"])
+    assert level3 == "LOW"
+    assert risk3 == 0
+    assert flags3 == []

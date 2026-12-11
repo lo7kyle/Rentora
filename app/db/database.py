@@ -58,6 +58,9 @@ def init_db(target_engine=None) -> None:
             "contact_info": "VARCHAR(255)",
             "application_url": "VARCHAR(1024)",
             "is_furnished_only": "BOOLEAN DEFAULT 0",
+            "scam_risk_score": "INTEGER DEFAULT 0",
+            "scam_risk_level": "VARCHAR(16) DEFAULT 'LOW'",
+            "scam_flags_json": "TEXT DEFAULT '[]'",
         }
         with active_engine.begin() as conn:
             for col_name, col_type in migrations.items():

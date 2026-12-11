@@ -66,6 +66,7 @@ from app.services.preferences import (
     build_dynamic_location_sources,
     get_or_create_preferences,
 )
+from app.services.scam_detector import assess_scam_risk
 from app.services.scorer import ScoredRentalListing
 from app.services.sheets_sync import sync_listings_to_sheet
 from app.services.ssl_utils import build_ssl_context
@@ -250,6 +251,9 @@ def silver_model_to_record(row: SilverListing) -> ListingRecord:
         price_per_sqft=row.price_per_sqft,
         dog_weight_limit_lbs=row.dog_weight_limit_lbs,
         toto_eligible=row.toto_eligible,
+        scam_risk_score=int(row.scam_risk_score or 0),
+        scam_risk_level=row.scam_risk_level or "LOW",
+        scam_flags=json.loads(row.scam_flags_json or "[]"),
     )
     walkability_dict = json.loads(row.walkability_json or "{}")
     walkability = WalkabilityAssessment.model_validate(walkability_dict)
@@ -312,11 +316,20 @@ async def ingest_raw_listing(
         fallback_ll = fallback_city_coords(parsed.city, parsed.zip_code)
         if fallback_ll is not None:
             walkability.latitude, walkability.longitude = fallback_ll
+    scam_score, scam_level, scam_flags = assess_scam_risk(
+        parsed,
+        raw_text=raw_input.raw_text,
+        source_platforms=[raw_input.source_platform],
+        db=db,
+    )
     scored = ScoredRentalListing(
         parsed,
         raw_text=raw_input.raw_text,
         walkability=walkability,
         settings=cfg,
+        scam_risk_score=scam_score,
+        scam_risk_level=scam_level,
+        scam_flags=scam_flags,
     )
     score_result = scored.to_score_result()
 
@@ -416,11 +429,21 @@ async def ingest_raw_listing(
             llm_pros=json.loads(existing.llm_pros_json or "[]"),
             llm_cons_and_red_flags=json.loads(existing.llm_cons_json or "[]"),
         )
+        m_scam_score, m_scam_level, m_scam_flags = assess_scam_risk(
+            merged_parsed,
+            raw_text=raw_input.raw_text,
+            source_platforms=platforms,
+            db=db,
+            exclude_listing_id=existing.id,
+        )
         re_scored = ScoredRentalListing(
             merged_parsed,
             raw_text=raw_input.raw_text,
             walkability=walkability,
             settings=cfg,
+            scam_risk_score=m_scam_score,
+            scam_risk_level=m_scam_level,
+            scam_flags=m_scam_flags,
         )
         re_result = re_scored.to_score_result()
         existing.dogs_allowed = merged_parsed.dogs_allowed
@@ -434,6 +457,9 @@ async def ingest_raw_listing(
         existing.price_per_sqft = re_result.price_per_sqft
         existing.dog_weight_limit_lbs = re_result.dog_weight_limit_lbs
         existing.toto_eligible = re_result.toto_eligible
+        existing.scam_risk_score = re_result.scam_risk_score
+        existing.scam_risk_level = re_result.scam_risk_level
+        existing.scam_flags_json = json.dumps(re_result.scam_flags)
         if walkability.latitude is not None:
             existing.walkability_json = walkability.model_dump_json()
             existing.micron_distance_miles = walkability.micron_distance_miles
@@ -473,6 +499,9 @@ async def ingest_raw_listing(
             score=score_result.score,
             score_breakdown_json=json.dumps(score_result.score_breakdown),
             price_per_sqft=score_result.price_per_sqft,
+            scam_risk_score=score_result.scam_risk_score,
+            scam_risk_level=score_result.scam_risk_level,
+            scam_flags_json=json.dumps(score_result.scam_flags),
             walkability_json=walkability.model_dump_json(),
             micron_distance_miles=walkability.micron_distance_miles,
             source_urls_json=json.dumps([raw_input.source_url]),
