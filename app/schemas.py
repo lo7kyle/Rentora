@@ -303,6 +303,9 @@ class ScoreResult(BaseModel):
     price_per_sqft: Optional[float] = None
     dog_weight_limit_lbs: Optional[float] = None
     toto_eligible: bool = True
+    scam_risk_score: int = 0
+    scam_risk_level: str = "LOW"
+    scam_flags: list[str] = Field(default_factory=list)
 
 
 class ListingRecord(BaseModel):

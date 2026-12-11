@@ -1263,6 +1263,7 @@
           avoided_zone_penalty: "Avoided Zone",
           road_type_bonus: "Street Quietness",
           walkable_park_bonus: "Walkable Park",
+          scam_caution_penalty: "Scam Caution Penalty",
         };
         const breakdownRows = Object.entries(s.score_breakdown || {})
           .filter(([, val]) => val !== 0)
@@ -1299,6 +1300,30 @@
           ? `<span class="line-through text-slate-400 font-normal">$${Number(p.price_monthly).toLocaleString()}</span> <span class="text-emerald-700 font-extrabold">$${Number(p.effective_price_monthly).toLocaleString(undefined, {maximumFractionDigits: 0})}/mo</span>`
           : `<span class="text-slate-900 font-extrabold">$${Number(p.price_monthly).toLocaleString()}/mo</span>`;
         const urlLinks = item.source_urls.map((u, idx) => `<a href="${escapeHtml(u)}" target="_blank" onclick="event.stopPropagation()" class="text-blue-600 hover:underline font-medium text-[11px]">${escapeHtml(item.source_platforms[idx] || "Source")} &#8599;</a>`).join(" · ");
+        const verifyQuery = encodeURIComponent(`${p.address || p.title} ${p.city || "San Jose"} CA zillow redfin`);
+        const verifyUrl = `https://www.google.com/search?q=${verifyQuery}`;
+        let scamBanner = "";
+        if (s.scam_risk_level === "HIGH") {
+          scamBanner = `
+            <div class="text-[11px] rounded-xl bg-rose-50 border border-rose-300 px-2.5 py-1.5 text-rose-800 space-y-0.5" onclick="event.stopPropagation()">
+              <div class="flex items-center justify-between gap-2">
+                <strong class="text-rose-700">&#9888; LIKELY SCAM (${s.scam_risk_score}/100)</strong>
+                <a href="${verifyUrl}" target="_blank" rel="noopener" class="text-[10px] font-bold text-rose-700 underline hover:text-rose-900">Verify on Zillow/Redfin &#8599;</a>
+              </div>
+              ${(s.scam_flags || []).length ? `<div class="text-[10px] text-rose-700">${escapeHtml(s.scam_flags.join(" · "))}</div>` : ""}
+            </div>
+          `;
+        } else if (s.scam_risk_level === "MEDIUM") {
+          scamBanner = `
+            <div class="text-[11px] rounded-xl bg-amber-50 border border-amber-300 px-2.5 py-1.5 text-amber-900 space-y-0.5" onclick="event.stopPropagation()">
+              <div class="flex items-center justify-between gap-2">
+                <strong class="text-amber-800">&#9888; VERIFY LISTING (${s.scam_risk_score}/100)</strong>
+                <a href="${verifyUrl}" target="_blank" rel="noopener" class="text-[10px] font-bold text-amber-800 underline hover:text-amber-950">Verify on Zillow/Redfin &#8599;</a>
+              </div>
+              ${(s.scam_flags || []).length ? `<div class="text-[10px] text-amber-800">${escapeHtml(s.scam_flags.join(" · "))}</div>` : ""}
+            </div>
+          `;
+        }
 
         return `
           <div id="card-${item.id}" onclick="focusListingOnMap(${item.id})" class="listing-card border border-slate-200/90 bg-white hover:border-slate-300 hover:shadow-sm rounded-2xl p-3.5 space-y-2 cursor-pointer transition ${mutedCard} ${item.id === selectedListingId ? "card-selected" : ""}">
@@ -1325,6 +1350,7 @@
             </div>
 
             ${showingBadge ? `<div>${showingBadge}</div>` : ""}
+            ${scamBanner}
             ${p.deal_reasoning ? `<div class="text-[11px] rounded-xl bg-indigo-50 border border-indigo-200/80 px-2.5 py-1.5 text-indigo-800"><strong>Deal:</strong> ${escapeHtml(p.deal_reasoning)}</div>` : ""}
 
             <div class="flex flex-wrap gap-1.5 text-[10px] font-medium">

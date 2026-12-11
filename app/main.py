@@ -293,12 +293,20 @@ def rescore_all_listings(
     cfg: Settings = Depends(get_settings),
 ) -> dict[str, int]:
     """Re-evaluate neighborhood zones, road types, Micron commute, and scores for all listings."""
+    from app.db.models import BronzePayload
     from app.schemas import ParsedRentalListing, WalkabilityAssessment
     from app.services.geo import assess_rail_track_proximity
     from app.services.parser import detect_furnished_only
+    from app.services.scam_detector import assess_scam_risk
 
     rows = db.query(SilverListing).all()
+    bronze_map: dict[int, str] = {}
+    for br in db.query(BronzePayload).filter(BronzePayload.listing_id.isnot(None)).all():
+        if br.listing_id is not None and br.listing_id not in bronze_map:
+            bronze_map[br.listing_id] = br.raw_text or ""
+
     for row in rows:
+        raw_bronze = bronze_map.get(row.id, "") or (row.llm_summary or "")
         walk_dict = json.loads(row.walkability_json or "{}")
         walk = WalkabilityAssessment.model_validate(walk_dict)
         if walk.latitude is not None and walk.longitude is not None:
@@ -330,7 +338,7 @@ def rescore_all_listings(
 
         # Re-evaluate furnished-only / Actual Home detection across stored title, summary, and URLs
         row.is_furnished_only = bool(row.is_furnished_only) or detect_furnished_only(
-            row.llm_summary or "",
+            raw_bronze,
             title=row.title or "",
             source_url=row.source_urls_json or "",
         )
@@ -359,7 +367,23 @@ def rescore_all_listings(
             llm_pros=json.loads(row.llm_pros_json or "[]"),
             llm_cons_and_red_flags=json.loads(row.llm_cons_json or "[]"),
         )
-        scored = ScoredRentalListing(parsed, raw_text=row.llm_summary, walkability=walk, settings=cfg)
+        platforms = json.loads(row.source_platforms_json or "[]")
+        scam_score, scam_level, scam_flags = assess_scam_risk(
+            parsed,
+            raw_text=raw_bronze,
+            source_platforms=platforms,
+            db=db,
+            exclude_listing_id=row.id,
+        )
+        scored = ScoredRentalListing(
+            parsed,
+            raw_text=raw_bronze,
+            walkability=walk,
+            settings=cfg,
+            scam_risk_score=scam_score,
+            scam_risk_level=scam_level,
+            scam_flags=scam_flags,
+        )
         res = scored.to_score_result()
         row.walkability_json = walk.model_dump_json()
         row.micron_distance_miles = walk.micron_distance_miles
@@ -369,6 +393,9 @@ def rescore_all_listings(
         row.score = res.score
         row.score_breakdown_json = json.dumps(res.score_breakdown)
         row.price_per_sqft = res.price_per_sqft
+        row.scam_risk_score = res.scam_risk_score
+        row.scam_risk_level = res.scam_risk_level
+        row.scam_flags_json = json.dumps(res.scam_flags)
 
     db.commit()
     if cfg.auto_sync_sheets:

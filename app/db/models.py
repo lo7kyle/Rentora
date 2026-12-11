@@ -83,6 +83,11 @@ class SilverListing(Base):
     source_platforms_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     price_history_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
 
+    # Scam Shield screening results
+    scam_risk_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    scam_risk_level: Mapped[str] = mapped_column(String(16), nullable=False, default="LOW")
+    scam_flags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+
     # Application tracking & alerts
     application_status: Mapped[str] = mapped_column(
         String(32),
