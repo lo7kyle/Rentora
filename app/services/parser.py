@@ -201,12 +201,24 @@ def detect_concession_and_effective_rent(
 
 def build_extraction_prompt(raw_input: RawListingInput, settings: Settings) -> str:
     """Build a focused extraction prompt anchored to Kyle, Cindy & Toto's search."""
+    url_parts = extract_address_from_url(raw_input.source_url)
+    url_focus_line = ""
+    if url_parts.get("address"):
+        target_label = ", ".join(
+            p for p in (url_parts["address"], url_parts["city"], url_parts["state"], url_parts["zip_code"]) if p
+        )
+        url_focus_line = (
+            f"- IMPORTANT: The Source URL is specifically for the property at '{target_label}'. "
+            "Extract ONLY details for THIS exact property and ignore any background search results "
+            "or nearby/similar homes that may appear in the raw page text.\n"
+        )
     return (
         "You are a precision real-estate data extraction engine for South Bay, California "
         "(San Jose, North San Jose near Micron, Santa Clara, Milpitas, Sunnyvale, Campbell).\n"
         f"The renters have a {settings.toto_weight_lbs:.0f}-lb dog named Toto and a max budget "
         f"of ${settings.max_monthly_rent:,.0f}/month.\n\n"
         "Extract ONLY facts grounded in the listing text below into the exact JSON schema:\n"
+        f"{url_focus_line}"
         "- For missing values (e.g., square_feet or street address if omitted), return null.\n"
         "- Inspect promotions/concessions carefully! Look for deals such as '1 month free', "
         "'6 weeks free', '$1,500 off move-in', or 'look & lease special'. Put the deal text in "
@@ -354,10 +366,26 @@ def detect_furnished_only(text: str, title: str = "", source_url: str = "") -> b
 
 
 def _enrich_from_url(parsed: ParsedRentalListing, source_url: str) -> ParsedRentalListing:
-    """Fill missing address/city/state/zip from structured listing URLs."""
+    """Fill missing or mismatched address/city/state/zip from authoritative property detail URLs."""
     url_parts = extract_address_from_url(source_url)
-    if not parsed.address and url_parts["address"]:
-        parsed.address = url_parts["address"]
+    url_addr = url_parts.get("address")
+    if url_addr:
+        url_num_m = re.match(r"^\s*(\d+)\b", url_addr)
+        parsed_num_m = re.match(r"^\s*(\d+)\b", parsed.address or "")
+        # If the URL explicitly names a street number and parsed.address is missing or picked up
+        # a different street number from a background search card, trust the detail URL.
+        if not parsed.address or (
+            url_num_m and parsed_num_m and url_num_m.group(1) != parsed_num_m.group(1)
+        ):
+            parsed.address = url_addr
+            if url_parts["city"]:
+                parsed.city = url_parts["city"]
+            if url_parts["state"]:
+                parsed.state = url_parts["state"]
+            if url_parts["zip_code"]:
+                parsed.zip_code = url_parts["zip_code"]
+            if parsed_num_m and url_num_m and url_num_m.group(1) != parsed_num_m.group(1):
+                parsed.title = f"{url_addr}, {parsed.city or ''}, {parsed.state or 'CA'} {parsed.zip_code or ''}".strip(" ,")
     if not parsed.city and url_parts["city"]:
         parsed.city = url_parts["city"]
     if not parsed.state and url_parts["state"]:
