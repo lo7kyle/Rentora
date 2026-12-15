@@ -126,13 +126,20 @@ def find_duplicate_listing(
     candidates = db.query(SilverListing).all()
 
     # 1. Exact URL match across previously merged source_urls
+    # Guard: if both incoming and existing have explicit street numbers that disagree
+    # (e.g. a previous modal scrape accidentally attached a URL to the wrong property),
+    # do not blindly merge them.
     normalized_url = source_url.strip().rstrip("/")
+    incoming_num_m = re.match(r"^\s*(\d+)\b", parsed.address or "")
     for candidate in candidates:
         try:
             urls = json.loads(candidate.source_urls_json or "[]")
         except json.JSONDecodeError:
             urls = []
         if any(u.strip().rstrip("/") == normalized_url for u in urls):
+            cand_num_m = re.match(r"^\s*(\d+)\b", candidate.address or "")
+            if incoming_num_m and cand_num_m and incoming_num_m.group(1) != cand_num_m.group(1):
+                continue
             return candidate, 100.0, "exact_source_url"
 
     # 2. Address fuzzy match
